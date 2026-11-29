@@ -20,6 +20,10 @@ This CPU check does not execute the donor's callback bodies, Lilu installation,
 IOAccel locking, GPU execution or stamp retirement. The exact donor guards and
 an observed live recovery are required at those boundaries.
 
+`tgl_render_reset` exercises the Air14 shared RCS/CCS reset and replay path.
+The fixture checks original callback delegation and context restoration before
+the native recovery caller may republish work.
+
 Apply these rules to implementation changes and test additions, corrections,
 merges and removals. An existing passing test is not an approved specification.
 The [check inventory](#independent-expectations-and-boundaries) describes selected

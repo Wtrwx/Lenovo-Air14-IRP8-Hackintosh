@@ -885,6 +885,10 @@ private:
 	static void wrapTGLHangRingDump(void *ring, void *registers);
 	mach_vm_address_t orgTGLRecovery {};
 	static void wrapTGLRecovery(void *channel);
+	mach_vm_address_t orgTGLResetGraphicsEngine {};
+	static bool wrapTGLResetGraphicsEngine(void *ring, void *context);
+	mach_vm_address_t orgTGLGetDefaultResetValue {};
+	static uint32_t wrapTGLGetDefaultResetValue(void *owner, uint32_t reg);
 	static void wrapTGLFastCopy(void *context, void *params, const void *rects, void *workarounds);
 	mach_vm_address_t orgTGLHostSubmit {}, orgTGLHostWait {}, orgTGLHostCSB {}, orgTGLHostCSBPanic {}, orgTGLHostCSBIDPanic {};
 	mach_vm_address_t orgTGLHostIRQEnable {}, orgTGLHostIRQClassEnable {}, orgTGLHostIRQClassDisable {};
@@ -898,6 +902,7 @@ private:
 	static void wrapTGLHostCSBIDPanic(const uint32_t *entry);
 	static void wrapTGLHostCSB(void *streamer, uint32_t *entry, uint32_t *index);
 	bool installTGLCSB12(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size);
+	bool installTGLRenderDomainReset(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size);
 	mach_vm_address_t orgTGLCSBInit {}, orgTGLCSBReset {}, orgTGLCSBWake {}, orgTGLCSBProcess {};
 	static bool wrapTGLCSBInit(void *streamer, void *owner, void *loop, void *scheduler, unsigned engine);
 	static void wrapTGLCSBReset(void *streamer);

@@ -1,0 +1,110 @@
+--- /dev/null
++++ b/media/gpu/mac/air14_av1.gni
+@@ -0,0 +1,13 @@
++# Optional Intel Air14 VideoToolbox decoder on macOS x86_64.
++declare_args() {
++  # Source-absolute path to a libAir14AV1.dylib built for this macOS ABI.
++  air14_av1_decoder_library = ""
++}
++
++air14_av1_decoder_enabled = is_mac && current_cpu == "x64" &&
++                            air14_av1_decoder_library != ""
++if (air14_av1_decoder_enabled) {
++  assert(!is_component_build,
++         "The AV1 library is loaded beside the versioned Chromium framework.")
++  assert(get_path_info(air14_av1_decoder_library, "file") == "libAir14AV1.dylib")
++}
+--- a/media/gpu/mac/BUILD.gn
++++ b/media/gpu/mac/BUILD.gn
+@@ -4,6 +4,7 @@
+ 
+ import("//build/config/ui.gni")
+ import("//media/gpu/args.gni")
++import("//media/gpu/mac/air14_av1.gni")
+ import("//media/media_options.gni")
+ import("//ui/gl/features.gni")
+ 
+@@ -16,6 +17,11 @@
+ source_set("mac") {
+   defines = [ "MEDIA_GPU_IMPLEMENTATION" ]
+   visibility = [ "//media/gpu" ]
++
++  if (air14_av1_decoder_enabled) {
++    defines += [ "AIR14_AV1_VIDEOTOOLBOX" ]
++    libs = [ air14_av1_decoder_library ]
++  }
+ 
+   sources = [
+     "video_toolbox_av1_accelerator.cc",
+--- a/media/gpu/mac/video_toolbox_video_decoder.cc
++++ b/media/gpu/mac/video_toolbox_video_decoder.cc
+@@ -7,6 +7,7 @@
+ #include <CoreMedia/CoreMedia.h>
+ #include <VideoToolbox/VideoToolbox.h>
+ 
++#include <cstdint>
+ #include <memory>
+ #include <utility>
+ 
+@@ -37,6 +38,10 @@
+ #include "media/gpu/mac/video_toolbox_h265_accelerator.h"
+ #endif  // BUILDFLAG(ENABLE_HEVC_PARSER_AND_HW_DECODER)
+ 
++#if defined(AIR14_AV1_VIDEOTOOLBOX)
++extern "C" bool air14_avp_register_videotoolbox_decoder(uint64_t registry_id);
++#endif
++
+ namespace media {
+ 
+ namespace {
+@@ -61,7 +66,15 @@
+ }
+ 
+ bool SupportsAV1() {
+-  return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
++  if (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
++    return true;
++  }
++#if defined(AIR14_AV1_VIDEOTOOLBOX)
++  return air14_avp_register_videotoolbox_decoder(0) &&
++         VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
++#else
++  return false;
++#endif
+ }
+ 
+ #if BUILDFLAG(ENABLE_HEVC_PARSER_AND_HW_DECODER)
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -43,6 +43,7 @@
+ } else if (is_mac) {
+   import("//build/apple/compile_entitlements.gni")
+   import("//build/apple/compile_plist.gni")
++  import("//media/gpu/mac/air14_av1.gni")
+   import("//build/apple/tweak_info_plist.gni")
+   import("//build/compiled_action.gni")
+   import("//build/config/apple/symbols.gni")
+@@ -1134,6 +1135,13 @@
+     }
+   }
+ 
++  if (air14_av1_decoder_enabled) {
++    bundle_data("air14_av1_decoder_dylib") {
++      sources = [ air14_av1_decoder_library ]
++      outputs = [ "{{bundle_contents_dir}}/Libraries/{{source_file_part}}" ]
++    }
++  }
++
+   # Add the ANGLE .dylibs in the MODULE_DIR of Chromium.app
+   if (!use_static_angle) {
+     bundle_data("angle_binaries") {
+@@ -1419,6 +1427,9 @@
+       bundle_deps += [ ":angle_binaries" ]
+     }
+ 
++    if (air14_av1_decoder_enabled) {
++      bundle_deps += [ ":air14_av1_decoder_dylib" ]
++    }
+     bundle_deps += [ ":vulkan_loader_binaries" ]
+ 
+     if (enable_separate_renderer_binary) {

@@ -9,14 +9,16 @@
 | macOS | Tahoe 26.7.2（25G332） |
 | OpenCore | 1.0.8 |
 
-下载预编译 ZIP 和发布页上的 `SHA256SUMS.txt`。ZIP 内含 `EFI/BOOT`、`EFI/OC`、组件来源及许可证。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.11.27/Air14-IRP8-Tahoe-25G332-EFI.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.11.27)
+下载预编译 ZIP 和发布页上的 `SHA256SUMS.txt`。ZIP 内含 `EFI/BOOT`、`EFI/OC`、组件来源及许可证。EFI 中的 WhateverXe R2 与实机从内置分区启动的驱动为同一构建。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.11.29/Air14-IRP8-Tahoe-25G332-EFI.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.11.29)
 
-1. 在下载目录运行 `shasum -a 256 -c SHA256SUMS.txt`，再解压 ZIP。
+1. 在下载目录运行 `shasum -a 256 --ignore-missing -c SHA256SUMS.txt`，再解压 EFI ZIP。
 2. 在 `EFI/OC/config.plist → PlatformInfo → Generic` 填入自己原有的 `SystemSerialNumber`、`MLB`、`SystemUUID` 和 `ROM`。公开版将这些值留给使用者填写，机型为 `MacBookPro16,2`。使用 OpenCore 1.0.8 的 `ocvalidate` 校验编辑后的配置。[OpenCore iServices 指南](https://dortania.github.io/OpenCore-Post-Install/universal/iservices.html)
 3. 要使用这台机器实测的 USB 端口映射、电池及内置蓝牙 USB 端口配置，在解压目录运行 `python3 prepare_efi_extras.py EFI`。脚本从上游下载并校验 `USBToolBox 1.2.0` 与 `ECEnabler 1.0.6`，启用它们和包内的 Air14 端口映射，并保留修改前的配置。[USBToolBox](https://github.com/USBToolBox/kext/releases/tag/1.2.0) · [ECEnabler](https://github.com/averycblack/ECEnabler/releases/tag/1.0.6)
 4. 需要麦克风时，在解压目录完成下方的[音频准备](#启用麦克风)，然后用 OpenCore 1.0.8 的 `ocvalidate` 校验最终配置。
 5. 备份现有 EFI，把准备好的 `EFI` 目录复制到 FAT32 EFI 分区。先由固件启动菜单选定引导设备，再测试 macOS 启动。发布配置的 `LauncherOption` 为 `Disabled`，适用于从单独的试装引导入口启动。
-6. 图形加速需要单独安装 `WhateverXe Graphics v0.4.4`。该包的 `AppleIntelTGLCompat 0.8.1` 与 EFI 中的 `WhateverXe 0.8.3-air14` 配套。按上游说明安装并重启后，可按本仓库说明应用 H.264 硬编修正。[Graphics v0.4.4](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.4) · [H.264 修正](setup.md#h264-硬件编码修补与自检)
+6. 图形加速需要单独安装 `WhateverXe Graphics v0.4.4`。该包的 `AppleIntelTGLCompat 0.8.1` 与 EFI 中的 `WhateverXe 0.8.3-air14-r2` 配套。按上游说明安装并重启后，可按本仓库说明应用 H.264 硬编修正。[Graphics v0.4.4](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.4) · [H.264 修正](setup.md#h264-硬件编码修补与自检)
+
+独立 `air14-av1` 工具需要上述图形环境，用于在本地 AV1 MP4/MOV 文件上执行硬件解码。R3 是额外提供的媒体复位测试驱动，实机启动与恢复验证待完成。[AV1 使用说明](../sources/Air14Video)
 
 公开包中的 HFS 驱动为 `OpenHfsPlus`，图形签名配套为 `AMFIAnchor 0.1.2` 和上游的 `AMFIAnchorInjector`。[AMFIAnchor](https://github.com/b00t0x/AMFIAnchor/tree/0.1.2)
 

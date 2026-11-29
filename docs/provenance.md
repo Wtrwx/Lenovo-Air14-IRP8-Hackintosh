@@ -11,10 +11,13 @@
 - 保留符合条件的 eDP 固件 `CTL2 bit3` handoff 状态，区分内屏与外部接口的控制字段。
 - 接受 framebuffer 映射最后不足一整页且满足 64 B 对齐的合法范围，并保留完整映射范围检查。
 - 结合上游 `0.8.3` 的掉电/唤醒恢复（`restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT`、`SystemSleepEvents`、`TGLRecovery`）补充停用游标、退场路径、`VBL path->fb` 校验与多输出电源释放保护。
+- R2 在精确匹配的 Tahoe 驱动上补充 RCS/CCS 共享渲染域复位与恢复。R3 的完整复位掩码与超时处理随试装驱动归档提供，附源码补丁和 CPU 测试。
 - 参照 Linux i915 的双像素时钟要求，修正 Display 13 watermark 的时钟单位换算，保留带宽、时序与实际读回保护，以适配内屏 120Hz 与外屏 144Hz。
-- 默认暂不合入/不开启实验性 `-wex-video-progressive-fix` 路径，以保持主基线可隔离验收；相应的独立 CPU/mock 回归检查均已同步至 `227` 项通过。
+- `-wex-video-progressive-fix` 路径继续作为实验选项。R2 通过 228 项 CPU/mock 回归测试，R3 通过 229 项。
 
-`docs/graphics-source-sha256.json` 记录当前公开显卡源码的 474 个文件校验值。构建产物、开发依赖、上游发布工作流、本机日志和 Apple 驱动载荷未纳入源码快照。
+`docs/graphics-source-sha256.json` 记录当前公开显卡源码的 478 个文件校验值。构建产物、开发依赖、上游发布工作流、本机日志和 Apple 驱动载荷未纳入源码快照。
+
+`sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 
 `tools/` 中新增的可复现用户态工具按仓库 BSD-3-Clause 许可提供：
 

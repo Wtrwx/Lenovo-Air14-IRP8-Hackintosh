@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3-air14-r2
+
+- Restore render and compute ring state after a shared render-domain reset on the Air14 Tahoe driver pair.
+
 ## 0.8.3
 
 ### Added

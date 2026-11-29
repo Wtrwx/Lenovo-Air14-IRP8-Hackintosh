@@ -4,7 +4,7 @@
 
 ## EFI 下载
 
-**Air14 IRP8 · i5-1340P / AX211 · macOS Tahoe 26.7.2（25G332）**。发行包提供 OpenCore 引导目录、预编译内置麦克风驱动和 SHA‑256 校验文件。使用前请在配置中填入自己的设备标识，并按安装说明准备音频和图形依赖。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.11.27/Air14-IRP8-Tahoe-25G332-EFI.zip) · [GitHub 发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.11.27) · [安装与适用范围](docs/efi-release.md)
+**Air14 IRP8 · i5-1340P / AX211 · macOS Tahoe 26.7.2（25G332）**。发行包包含 OpenCore、WhateverXe `0.8.3-air14-r2`、内置麦克风驱动和 SHA‑256 校验文件。使用前请填写自己的设备标识并安装音频与图形依赖。发布页也提供独立 AV1 硬解工具和待实机验证的 R3 驱动。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.11.29/Air14-IRP8-Tahoe-25G332-EFI.zip) · [GitHub 发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.11.29) · [安装与适用范围](docs/efi-release.md)
 
 ## 硬件与验证范围
 
@@ -24,11 +24,12 @@
 | 功能 | 状态 |
 | --- | --- |
 | 内置盘 OpenCore 启动、默认 macOS | 已验证（含 ESP FAT32 清理/校验与修复记录） |
-| 显卡核心 (`WhateverXe 0.8.3-air14` + `Graphics v0.4.4`) | 已验证：包含睡眠/掉电恢复、`eDP` 移交、Metal `#47` 内存增长显著抑制；长周期 GPU 队列挂起仍在追踪 |
+| 显卡核心 (`WhateverXe 0.8.3-air14-r2` + `Graphics v0.4.4`) | R2 已从内置 EFI 启动。涵盖睡眠、掉电恢复、`eDP` 移交和 RCS/CCS 共享渲染域复位。长周期 GPU 队列挂起仍在追踪 |
 | 背光调节 | 已验证，使用 `SSDT-AIR-PNLF` 与匹配的面板配置 |
 | 内屏 120Hz & HiDPI | 已验证：`1440 × 900 HiDPI @ 120Hz`（`0.8.3` OpRegion Mailbox 5 原生识别面板 EDID） |
 | 机身 HDMI 输出 & HiDPI | 已实测 `3840 × 2160`（UI `1920 × 1080 HiDPI @ 144Hz`）与内屏 `120Hz` 同屏工作；已修复显示模式过多导致的设置卡死与 HiDPI 碰撞 |
 | H.264 硬件编码 / 解码 | **标准硬编/硬解已修复并实测通过**（清零 `MEDIA_SURFACE_STATE.DW2` 双重 pitch）；原生低延迟 `feature=0x400` 保持拦截防 VCS0 挂起 |
+| AV1 硬件解码 | 独立 `air14-av1` 在本机通过 8-bit 和 4K 10-bit 样片验证。Chromium 接入补丁的完整浏览器测试待完成。[构建与使用](sources/Air14Video) |
 | Wi-Fi / 蓝牙 | AX211 使用 `ForbiddenItlwm 0.7.0-alpha.4`、`IntelBluetoothFirmware 2.5.3`、`BlueToolFixup 2.7.3` 与 `BTLEAdvFixup 0.9.8`；耳机与长睡眠回连待验 |
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
 | 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`） |
@@ -46,7 +47,8 @@
 
 ## 仓库内容
 
-- [sources/WhateverXe](sources/WhateverXe)：基于 WhateverXe `0.8.3` 的本机适配显卡驱动源码、`AppleIntelTGLCompat 0.8.1` 源码及 CPU/mock 测试套件（`227` 项通过）。
+- [sources/WhateverXe](sources/WhateverXe) 提供 WhateverXe `0.8.3-air14-r2`、`AppleIntelTGLCompat 0.8.1` 源码及 CPU/mock 回归测试。
+- [sources/Air14Video](sources/Air14Video) 提供独立 AV1 硬解工具、Chromium 接入补丁以及 VP9 解码和低延迟 H.264 编码的实验源码。
 - [sources/SMCProcessor](sources/SMCProcessor)：保留 VirtualSMC 的 Raptor Lake-P 温度插件源码、构建方式和能力边界。
 - [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板（`SSDT-AIR-I2CP`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
 - [config](config)：OpenCore 配置片段与 I2C 匹配注入器的 Info.plist。

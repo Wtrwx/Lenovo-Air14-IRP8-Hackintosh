@@ -87,6 +87,7 @@
 #include "kern_tgl_submit_history.hpp"
 #include "kern_tgl_hang_select.hpp"
 #include "kern_tgl_recovery.hpp"
+#include "kern_tgl_render_reset.hpp"
 #include "kern_tgl_aux_call.hpp"
 
 #include <Headers/kern_api.hpp>
@@ -343,6 +344,105 @@ void XE::wrapTGLRecovery(void *channel) {
 		__atomic_store_n(&q[15],1,__ATOMIC_RELEASE);
 	}
 	__atomic_fetch_add(&tglRecoveryReturns,1,__ATOMIC_RELEASE);
+}
+
+namespace {
+uint32_t tglRenderResetInFlight {};
+uint32_t tglRenderResetCalls {}, tglRenderResetReturns {}, tglRenderResetCoupled {}, tglRenderResetEarlyAborts {};
+uint32_t tglRenderResetRCSRecoveries {}, tglRenderResetCCSRecoveries {}, tglRenderResetReentrantSkips {};
+uint32_t tglRenderResetPassthroughs {}, tglRenderResetCSBTimeouts {};
+uint64_t tglRenderResetRecords[16][16] {};
+TGLRenderReset::SavedSnapshot tglRenderResetScratch[TGLRenderReset::MaxSavedRegs] {};
+TGLRenderReset::ActiveResetState tglRenderResetActive {};
+TGLRenderReset::Ops tglRenderResetOps {};
+bool tglRenderResetSerialize(void *,void *,OSSerialize *serializer) {
+	const uint64_t header[10] {
+		2,
+		__atomic_load_n(&tglRenderResetCalls,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetReturns,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetCoupled,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetEarlyAborts,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetRCSRecoveries,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetCCSRecoveries,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetReentrantSkips,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetPassthroughs,__ATOMIC_ACQUIRE),
+		__atomic_load_n(&tglRenderResetCSBTimeouts,__ATOMIC_ACQUIRE)
+	};
+	auto out=OSData::withCapacity(sizeof(header)+sizeof(tglRenderResetRecords));
+	if (!out) return false;
+	bool appended=out->appendBytes(header,sizeof(header));
+	for (unsigned i=0;i<16 && appended;++i) {
+		uint64_t row[16] {};
+		if (__atomic_load_n(&tglRenderResetRecords[i][15],__ATOMIC_ACQUIRE))
+			memcpy(row,tglRenderResetRecords[i],sizeof(row));
+		appended=out->appendBytes(row,sizeof(row));
+	}
+	const bool ok=appended && out->serialize(serializer);
+	out->release();
+	return ok;
+}
+}
+
+uint32_t XE::wrapTGLGetDefaultResetValue(void *owner, uint32_t reg) {
+	auto origDef=FunctionCast(wrapTGLGetDefaultResetValue,callbackXE->orgTGLGetDefaultResetValue);
+	if (__atomic_load_n(&tglRenderResetInFlight,__ATOMIC_ACQUIRE)==0)
+		return origDef(owner,reg);
+	TGLRenderReset::Ops ops=tglRenderResetOps;
+	ops.getDefaultResetValue=origDef;
+	return TGLRenderReset::handleGetDefaultResetValue(owner,reg,&tglRenderResetActive,ops);
+}
+
+bool XE::wrapTGLResetGraphicsEngine(void *ring, void *context) {
+	const auto n=__atomic_fetch_add(&tglRenderResetCalls,1,__ATOMIC_RELAXED);
+	auto origReset=FunctionCast(wrapTGLResetGraphicsEngine,callbackXE->orgTGLResetGraphicsEngine);
+	if (__atomic_exchange_n(&tglRenderResetInFlight,1,__ATOMIC_ACQUIRE)!=0) {
+		__atomic_fetch_add(&tglRenderResetReentrantSkips,1,__ATOMIC_RELAXED);
+		const bool result=origReset(ring,context);
+		if (n<arrsize(tglRenderResetRecords)) {
+			auto q=tglRenderResetRecords[n];q[0]=2;q[1]=n+1;q[4]=TGLRenderReset::OutcomeReentrantSkip;
+			q[14]=result?4ULL:0ULL;
+			__atomic_store_n(&q[15],1,__ATOMIC_RELEASE);
+		}
+		__atomic_fetch_add(&tglRenderResetReturns,1,__ATOMIC_RELEASE);
+		return result;
+	}
+	TGLRenderReset::Ops ops=tglRenderResetOps;
+	ops.origReset=origReset;
+	ops.getDefaultResetValue=FunctionCast(wrapTGLGetDefaultResetValue,callbackXE->orgTGLGetDefaultResetValue);
+	ops.pauseSpin=[]() { IODelay(1); };
+	TGLRenderReset::TraceRecord trace {};
+	const bool result=TGLRenderReset::resetCoupled(ring,context,ops,tglRenderResetScratch,TGLRenderReset::MaxSavedRegs,&trace,&tglRenderResetActive);
+	__atomic_store_n(&tglRenderResetInFlight,0,__ATOMIC_RELEASE);
+	if (trace.outcome==TGLRenderReset::OutcomeCoupledOK) {
+		__atomic_fetch_add(&tglRenderResetCoupled,1,__ATOMIC_RELAXED);
+		if (trace.peerEngine==TGLRenderReset::EngineRCS)
+			__atomic_fetch_add(&tglRenderResetRCSRecoveries,1,__ATOMIC_RELAXED);
+		else if (trace.peerEngine==TGLRenderReset::EngineCCS)
+			__atomic_fetch_add(&tglRenderResetCCSRecoveries,1,__ATOMIC_RELAXED);
+	} else if (trace.outcome==TGLRenderReset::OutcomeAbortedEarlyResumed || trace.outcome==TGLRenderReset::OutcomeOrigFailedResumed) {
+		__atomic_fetch_add(&tglRenderResetEarlyAborts,1,__ATOMIC_RELAXED);
+	} else if (trace.outcome==TGLRenderReset::OutcomePassthrough) {
+		__atomic_fetch_add(&tglRenderResetPassthroughs,1,__ATOMIC_RELAXED);
+	}
+	if (trace.csbTimedOut)
+		__atomic_fetch_add(&tglRenderResetCSBTimeouts,1,__ATOMIC_RELAXED);
+	if (n<arrsize(tglRenderResetRecords)) {
+		auto q=tglRenderResetRecords[n];q[0]=2;q[1]=n+1;
+		q[2]=trace.initiatingEngine;q[3]=trace.peerEngine;q[4]=trace.outcome;q[5]=trace.peerTableCount;
+		q[6]=trace.peerHwsBefore;q[7]=trace.peerHwsAfter;
+		q[8]=trace.peerGfxModeBefore;q[9]=trace.peerGfxModeAfter;
+		q[10]=trace.peerNonPrivBefore;q[11]=trace.peerNonPrivAfter;
+		q[12]=(static_cast<uint64_t>(trace.peerResetCtrlAfter)&0xffffULL)|
+			((static_cast<uint64_t>(trace.rcuBefore)&0xffffULL)<<16)|
+			((static_cast<uint64_t>(trace.rcuAfterGdrst)&0xffffULL)<<32)|
+			((static_cast<uint64_t>(trace.rcuAfterRestore)&0xffffULL)<<48);
+		q[13]=trace.csbWaitSpins;
+		q[14]=(trace.csbTimedOut?1ULL:0ULL)|(trace.ccsNonPrivRestored?2ULL:0ULL)|
+			(trace.origSucceeded?4ULL:0ULL)|(trace.rcuRestoredInCallback?8ULL:0ULL);
+		__atomic_store_n(&q[15],1,__ATOMIC_RELEASE);
+	}
+	__atomic_fetch_add(&tglRenderResetReturns,1,__ATOMIC_RELEASE);
+	return result;
 }
 
 extern "C" {
@@ -12600,6 +12700,10 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			}
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassRequested",recoveryRequested);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLRecoverySinglePassReady",recoveryRequested && recoveryOK);
+			if (recoveryRequested && recoveryOK)
+				installTGLRenderDomainReset(patcher,index,address,size);
+			else
+				IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderDomainResetReady",false);
 			// These resource checks also precede probe/start. Include them in
 			// admission reporting so an installed patch set cannot hide an
 			// accelerator rejected before either native lifecycle callback.
@@ -15670,6 +15774,60 @@ bool XE::installTGLCSB12(KernelPatcher &patcher,size_t index,mach_vm_address_t a
   if (modes) {root->setProperty("TGLCSBModeAtInit",modes);modes->release();}
  }
  tglCSB12Enabled=ok;patcher.clearError();return ok;
+}
+
+bool XE::installTGLRenderDomainReset(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
+ bool ok=tglCSB12Enabled && tglCSBForceWake[0] && orgTGLGuCGPUAddress;
+ if (ok) {
+  const char *resetSym="__ZN20IGHardwareRingBuffer19resetGraphicsEngineEP17IGHardwareContext";
+  static constexpr uint8_t resetHead[] {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xEC,0x18,0x49,0x89,0xF6};
+  static constexpr uint8_t defValHead[] {0x55,0x48,0x89,0xE5,0x48,0x8B,0x8F,0xC0,0x12,0x00,0x00,0x31,0xC0,0x48,0x85,0xC9};
+  static constexpr uint8_t procResetHead[] {0x55,0x48,0x89,0xE5,0x89,0xF0,0x48,0x8B,0xBC,0xC7,0xA0,0x0C,0x00,0x00,0x5D,0xE9};
+  static constexpr uint8_t haltHead[] {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x41,0x89,0xF6,0x49,0x89};
+  const auto resetAddr=patcher.solveSymbol<mach_vm_address_t>(index,resetSym,address,size);
+  const auto defValAddr=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN16IntelAccelerator20getDefaultResetValueEj",address,size);
+  const auto procResetAddr=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN12IGScheduler515processGPUResetE10IGHwCsTypeP17IGHardwareContext",address,size);
+  const auto haltAddr=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN11IGScheduler19haltCommandStreamerE10IGHwCsType",address,size);
+  const auto resumeAddr=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN11IGScheduler21resumeCommandStreamerE10IGHwCsType",address,size);
+  const auto rcsTblAddr=patcher.solveSymbol(index,"_rcsResetRegisters");
+  const auto ccsTblAddr=patcher.solveSymbol(index,"_ccsResetRegisters");
+  patcher.clearError();
+  ok=size>0x56A40 &&
+   resetAddr==address+0x43576 &&
+   defValAddr==address+0x2E60A &&
+   procResetAddr==address+0x380D8 &&
+   haltAddr==address+0x56978 &&
+   resumeAddr==address+0x56A2E &&
+   rcsTblAddr!=0 && ccsTblAddr!=0 &&
+   !memcmp(reinterpret_cast<const void *>(resetAddr),resetHead,sizeof(resetHead)) &&
+   !memcmp(reinterpret_cast<const void *>(defValAddr),defValHead,sizeof(defValHead)) &&
+   !memcmp(reinterpret_cast<const void *>(procResetAddr),procResetHead,sizeof(procResetHead)) &&
+   !memcmp(reinterpret_cast<const void *>(haltAddr),haltHead,sizeof(haltHead)) &&
+   !memcmp(reinterpret_cast<const void *>(resumeAddr),haltHead,sizeof(haltHead));
+  if (ok) {
+   tglRenderResetOps.haltCS=reinterpret_cast<void (*)(void *, uint32_t)>(haltAddr);
+   tglRenderResetOps.resumeCS=reinterpret_cast<void (*)(void *, uint32_t)>(resumeAddr);
+   tglRenderResetOps.processGPUReset=reinterpret_cast<void (*)(void *, uint32_t, void *)>(procResetAddr);
+   tglRenderResetOps.forceWake=tglCSBForceWake[0];
+   tglRenderResetOps.getGPUAddress=reinterpret_cast<uint64_t (*)(void *)>(orgTGLGuCGPUAddress);
+   tglRenderResetOps.rcsResetTable=reinterpret_cast<const TGLRenderReset::ResetRegTable *>(rcsTblAddr);
+   tglRenderResetOps.ccsResetTable=reinterpret_cast<const TGLRenderReset::ResetRegTable *>(ccsTblAddr);
+   KernelPatcher::RouteRequest hook[] {
+    {resetSym,wrapTGLResetGraphicsEngine,orgTGLResetGraphicsEngine},
+    {"__ZN16IntelAccelerator20getDefaultResetValueEj",wrapTGLGetDefaultResetValue,orgTGLGetDefaultResetValue}
+   };
+   ok=patcher.routeMultiple(index,hook,arrsize(hook),address,size);
+   patcher.clearError();
+   if (ok) {
+    tglRenderResetOps.getDefaultResetValue=reinterpret_cast<uint32_t (*)(void *, uint32_t)>(orgTGLGetDefaultResetValue);
+   }
+  }
+  if (ok) if (auto live=OSSerializer::forTarget(nullptr,tglRenderResetSerialize)) {
+   IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderDomainResetLive",live);live->release();
+  }
+ }
+ IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderDomainResetReady",ok);
+ return ok;
 }
 
 bool XE::wrapTGLCSBInit(void *streamer,void *owner,void *loop,void *scheduler,unsigned engine) {
