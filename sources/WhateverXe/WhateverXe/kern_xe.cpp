@@ -83,10 +83,13 @@
 #include "kern_tgl_hang_detail.hpp"
 #include "kern_tgl_hang_ggtt.hpp"
 #include "kern_tgl_hang_prestop.hpp"
+#include "kern_tgl_hang_wake.hpp"
 #include "kern_tgl_same_tail.hpp"
+#include "kern_tgl_vdenc.hpp"
 #include "kern_tgl_submit_history.hpp"
 #include "kern_tgl_hang_select.hpp"
 #include "kern_tgl_recovery.hpp"
+#include "kern_tgl_reset_poll.hpp"
 #include "kern_tgl_render_reset.hpp"
 #include "kern_tgl_aux_call.hpp"
 
@@ -330,6 +333,57 @@ bool tglRecoverySerialize(void *,void *,OSSerialize *serializer) {
 }
 }
 
+namespace {
+uintptr_t tglHangWakeOriginal {};
+using HangForceWake = void (*)(void *, bool, uint32_t);
+HangForceWake tglHangWake {};
+uint32_t tglHangWakeAcquires {};
+
+bool tglGatherHangRegisters(void *owner, uint32_t engine) {
+    auto wake = [](void *accelerator, bool acquire, uint32_t domain) {
+        tglHangWake(accelerator, acquire, domain);
+        __atomic_fetch_add(&tglHangWakeAcquires, 1U, __ATOMIC_RELAXED);
+    };
+    return TGLHangWake::gather(owner, engine, wake, FunctionCast(tglGatherHangRegisters, tglHangWakeOriginal));
+}
+
+bool tglHangWakeSerialize(void *, void *, OSSerialize *serializer) {
+    const uint32_t counters[] {1, __atomic_load_n(&tglHangWakeAcquires, __ATOMIC_RELAXED)};
+    auto data = OSData::withBytes(counters, sizeof(counters));
+    if (!data)
+        return false;
+    const bool result = data->serialize(serializer);
+    data->release();
+    return result;
+}
+
+// The native no-ring hang reporter releases GT without taking it. The
+// matching acquire also fixes the negative forcewake count after recovery.
+// Based on jkbuha/WhateverXe-contrib a7384322, tested on RPL-P A7A0.
+bool installTGLHangWake(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
+    const char *symbol = "__ZN16IntelAccelerator17gatherKeyRingDataE10IGHwCsType";
+    const auto gather = patcher.solveSymbol<mach_vm_address_t>(index, symbol, address, size);
+    patcher.clearError();
+    const auto wake = patcher.solveSymbol<mach_vm_address_t>(index, "__ZN16IntelAccelerator13SafeForceWakeEbj",
+                                                            address, size);
+    patcher.clearError();
+    if (gather != address + TGLHangWake::Gather || wake != address + TGLHangWake::ForceWake ||
+        !TGLHangWake::matchesDonor(reinterpret_cast<const uint8_t *>(address), size))
+        return false;
+
+    tglHangWake = reinterpret_cast<HangForceWake>(wake);
+    KernelPatcher::RouteRequest route {symbol, tglGatherHangRegisters, tglHangWakeOriginal};
+    const bool ready = patcher.routeMultiple(index, &route, 1, address, size);
+    patcher.clearError();
+    if (ready)
+        if (auto live = OSSerializer::forTarget(nullptr, tglHangWakeSerialize)) {
+            IORegistryEntry::getRegistryRoot()->setProperty("TGLHangWakeBalanceLive", live);
+            live->release();
+        }
+    return ready;
+}
+}
+
 void XE::wrapTGLRecovery(void *channel) {
 	const auto n=__atomic_fetch_add(&tglRecoveryCalls,1,__ATOMIC_RELAXED);
 	uint64_t before {};clock_get_uptime(&before);
@@ -443,6 +497,33 @@ bool XE::wrapTGLResetGraphicsEngine(void *ring, void *context) {
 	}
 	__atomic_fetch_add(&tglRenderResetReturns,1,__ATOMIC_RELEASE);
 	return result;
+}
+
+// Native reset has already asserted its domain and saved the context here.
+// Preserve its register restore/replay path on success and its false return /
+// forcewake release path on failure. Neither branch touches completion stamps.
+extern "C" {
+uintptr_t tglResetPollSuccess,tglResetPollFailure;
+bool tglResetPoll(void *ring) {
+    struct IO {
+        volatile uint32_t *bar;
+        uint32_t read(uint32_t reg){return bar[reg/4];}
+        void write(uint32_t reg,uint32_t value){bar[reg/4]=value;}
+        uint64_t now(){uint64_t t,ns;clock_get_uptime(&t);absolutetime_to_nanoseconds(t,&ns);return ns;}
+        void delay(){IODelay(10);}
+    } io{TGLRecovery::field<volatile uint32_t *>(ring,0x50)};
+    return TGLResetPoll::wait(io,TGLRecovery::field<uint32_t>(ring,0x70));
+}
+__attribute__((naked,used)) void tglResetPollBridge() {
+    asm volatile(
+        "movq %r12,%rdi\n"
+        "callq _tglResetPoll\n"
+        "testb %al,%al\n"
+        "jz 1f\n"
+        "movq 0x50(%r12),%rax\n"
+        "jmpq *_tglResetPollSuccess(%rip)\n"
+        "1: jmpq *_tglResetPollFailure(%rip)\n");
+}
 }
 
 extern "C" {
@@ -813,6 +894,51 @@ struct TGLVMBoundary {
 bool tglVMRead(uint64_t address,uint64_t &value) {
  return (address>>47)==0x1FFFF && tglVM.nofault &&
   tglVM.nofault(address,reinterpret_cast<uint64_t>(&value),sizeof(value))==sizeof(value);
+}
+
+static uintptr_t tglVDEncBaseEnd;
+static uintptr_t tglVDEncEnd(void *context,void *stream) {
+    auto info=static_cast<uint8_t *>(stream);
+    if (info[0x3c]) {
+        uintptr_t base;uint32_t capacity,offset,count;
+        memcpy(&base,info+8,8);memcpy(&capacity,info+0x10,4);
+        memcpy(&offset,info+0x30,4);memcpy(&count,info+0x34,4);
+        // Native accepted and relocated this stream. Keep its allocation,
+        // segment length, following segments and submission ownership intact.
+        if (base && !(base&3) && !(offset&3) && offset<=capacity &&
+            count<=(capacity-offset)/4 && base+capacity>=base)
+            TGLVDEnc::convert(reinterpret_cast<uint32_t *>(base+offset),count);
+    }
+    return FunctionCast(tglVDEncEnd,tglVDEncBaseEnd)(context,stream);
+}
+static void installTGLVDEnc(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
+    // VDEnc is a VCS Media token. Keep RCS compute/statistics finalization on
+    // its original base implementation, including streams without a marker.
+    const char *symbol="__ZN24IGAccelVideoContextMedia16endCommandStreamER24IOAccelCommandStreamInfo";
+    const auto target=patcher.solveSymbol<mach_vm_address_t>(index,symbol,address,size);
+    const uint8_t mediaEnd[]={0x55,0x48,0x89,0xe5,0x48,0x8d,0x05,0xc3,0x96,0x09,0x00,0x5d,0xff,0xa0,0x48,0x0a,0x00,0x00};
+    const uint8_t head[]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x50,0x49,0x89,0xf6,0x49,0x89,0xfd};
+    const uint8_t segment[]={0x41,0x8b,0x5e,0x30,0x89,0xd8,0x83,0xe0,0xfc,0x49,0x03,0x46,0x08};
+    const uint8_t count[]={0x41,0x8b,0x46,0x34,0x83,0xc0,0xfe,0x89,0x41,0x30};
+    // The Media tail delegates to this exact base finalizer. Its segment and
+    // descriptor contract still owns the bound span and the native trailer.
+    const uintptr_t baseEnd=address+0x775f2;
+    bool ready=target==address+0x40d62 && size>=0xdae80 &&
+        !memcmp(reinterpret_cast<void *>(target),mediaEnd,sizeof mediaEnd) &&
+        !memcmp(reinterpret_cast<void *>(address+0x775f2),head,sizeof head) &&
+        !memcmp(reinterpret_cast<void *>(address+0x7771d),segment,sizeof segment) &&
+        !memcmp(reinterpret_cast<void *>(address+0x77751),count,sizeof count) &&
+        !memcmp(reinterpret_cast<void *>(address+0xdae78),&baseEnd,sizeof baseEnd);
+    patcher.clearError();
+    if (ready) {
+        // This thin tail contains RIP-relative LEA. Lilu copies prologues
+        // without relocating it, so delegate to the guarded base directly.
+        tglVDEncBaseEnd=baseEnd;
+        KernelPatcher::RouteRequest route(symbol,tglVDEncEnd);
+        ready=patcher.routeMultiple(index,&route,1,address,size);
+    }
+    IORegistryEntry::getRegistryRoot()->setProperty("TGLVDEncReady",ready);
+    patcher.clearError();
 }
 
 // One diagnostic allocation on the real kernel task, after native start has
@@ -11992,6 +12118,7 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			}
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLHiZPageReservationReady",hizReady);
 			patcher.clearError();
+			installTGLVDEnc(patcher,index,address,size);
 			// The original block emits type2 with Fast Clear Enable=0, a
 			// forbidden pairing. Only this exact emitter's type2 gains bit8.
 			const uint8_t ccsPSBlock[] {0xC1,0xE0,0x06,0x83,0xC8,0x02,0x66,0x41,0x89,0x87,0xA0,0,0,0,0x66,0x41,0xC7,0x87,0xA2,0,0,0,0x80,0x1F};
@@ -12630,6 +12757,9 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 				hangOK=patcher.routeMultiple(index,hook,arrsize(hook),address,size);
 			}
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLHangBatchCaptureReady",hangOK);
+			const bool hangWakeReady = hostOK && checkKernelArgument("-disablegfxfirmware") &&
+				(XELP::kernelOS(version) == XELP::OS::Tahoe) && installTGLHangWake(patcher, index, address, size);
+			IORegistryEntry::getRegistryRoot()->setProperty("TGLHangWakeBalanceReady", hangWakeReady);
             // Exact failure-only wake call. Native STOP, wake ownership and all
             // other callers remain unchanged; no instrumentation in normal submits.
             if((XELP::kernelOS(version)==XELP::OS::Tahoe)) {
@@ -12689,6 +12819,28 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 					!memcmp(reinterpret_cast<void *>(address+0x4CAD1),successPath,sizeof(successPath)) &&
 					!memcmp(reinterpret_cast<void *>(submit),submitHead,sizeof(submitHead));
 				patcher.clearError();
+				bool resetPollReady=false;
+				if (recoveryOK) {
+					// The native poll loses GDRST bits above bit 7 and can wait
+					// indefinitely. Preserve its exact entry/continuations, including
+					// scratch handling, and use its false exit on an unacknowledged reset.
+					static const uint8_t poll[] {0x4c,0x8d,0x3d,0xff,0x84,0x10,0x00,0x8b,0x88,0x1c,0x94,0x00,0x00,0x0f,0xb6,0xd9,0x8b,0x88,0xc4,0xce,0x00,0x00,0xf6,0xc1,0x01,0x74,0x1d,0xc7,0x80,0x00,0x41,0x00,0x00,0xb1,0xb1,0xf0,0xf0,0xc7,0x80,0x04,0x41,0x00,0x00,0xb2,0xb2,0xf0,0xf0,0x83,0xe1,0xfe,0x89,0x88,0xc4,0xce,0x00,0x00,0x4c,0x89,0xff,0x31,0xf6,0xba,0x0a,0x00,0x00,0x00,0xb9,0xe8,0x03,0x00,0x00,0xe8,0x00,0x00,0x00,0x00,0x31,0xff,0xe8,0x00,0x00,0x00,0x00,0x41,0x85,0x5c,0x24,0x70};
+					const int64_t delta=reinterpret_cast<int64_t>(tglResetPollBridge)-static_cast<int64_t>(address+0x43783);
+					static const uint8_t done[]{0x49,0x8b,0x44,0x24,0x50,0x75,0xa8,0xc7,0x80,0x08,0x4a,0,0,0,0,4,0};
+					// The two imported call displacements are relocated by the kernel.
+					resetPollReady=!memcmp(reinterpret_cast<void *>(address+0x4377e),poll,72) &&
+						!memcmp(reinterpret_cast<void *>(address+0x437ca),poll+76,3) &&
+						!memcmp(reinterpret_cast<void *>(address+0x437d1),poll+83,5) &&
+						!memcmp(reinterpret_cast<void *>(address+0x437d6),done,sizeof(done)) && delta>=INT32_MIN && delta<=INT32_MAX;
+					if(resetPollReady) {
+						tglResetPollSuccess=address+0x437dd;tglResetPollFailure=address+0x4374c;
+						uint8_t branch[5]{0xe9};const auto relative=static_cast<int32_t>(delta);memcpy(branch+1,&relative,4);
+						patcher.routeBlock(address+0x4377e,branch,sizeof(branch));
+						resetPollReady=patcher.getError()==KernelPatcher::Error::NoError && !memcmp(reinterpret_cast<void *>(address+0x4377e),branch,sizeof(branch));
+					}
+					patcher.clearError();
+				}
+				IORegistryEntry::getRegistryRoot()->setProperty("TGLResetDomainPollReady",resetPollReady);
 				if (recoveryOK) {
 					tglRecoveryStamp={reinterpret_cast<TGLRecovery::SubmitStamp>(submit),reinterpret_cast<TGLRecovery::WaitStamp>(address+0x41FE4)};
 					KernelPatcher::RouteRequest hook[] {{recovery,wrapTGLRecovery,orgTGLRecovery}};

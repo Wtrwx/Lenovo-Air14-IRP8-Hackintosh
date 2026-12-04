@@ -2,7 +2,7 @@
 
 从 `v2026.11.26` 起，预编译 EFI 作为 GitHub Release 附件提供。附件中的 `THIRD-PARTY.md` 列出各组件的版本与对应源码，`licenses/` 收录上游许可和声明。公共配置使用空白设备标识，显卡运行时和内置音频所需的 Apple 载荷由各自上游按需安装。内置数字麦克风采用 IntelSSTDMIC 1.0.3 与 Air14 补丁，EFI 同时附带 IntelSSTDMIC 与随驱动嵌入的 Intel SOF 固件许可。[EFI 发布说明](efi-release.md) · [IntelSSTDMIC 来源与构建](../sources/IntelSSTDMIC)
 
-显卡代码当前基于 [b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe) 的 `0.8.3` 源码快照（tag `0.8.3`，commit `f26a36880c49ea1063393d943527808c0f38feca`），搭配上游 [b00t0x/WhateverXe-Graphics](https://github.com/b00t0x/WhateverXe-Graphics) `v0.4.4`（commit `61c7cddda38d6a5d0057a01f402aab6efb612e13`，含 `AppleIntelTGLCompat 0.8.1`、`#47` Metal 内存修复、`#60` / `#96` VA 修复）；原始许可与版权保留于 `sources/WhateverXe/LICENSE.txt`。本仓库不声称原创上游驱动，也没有包含上游完整 Git 历史。
+显卡代码基于 WhateverXe `0.8.3`（`f26a36880c49ea1063393d943527808c0f38feca`）和 Air14 R4，移植上游 `0.8.7` 的 H.264 VDEnc 转换与精确驱动校验。实机使用官方 WhateverXe Graphics `v0.4.6`（含 `AppleIntelTGLCompat 0.8.1`）。原始许可与版权保留于 `sources/WhateverXe/LICENSE.txt`。[WhateverXe 0.8.3](https://github.com/b00t0x/WhateverXe/tree/0.8.3) · [WhateverXe 0.8.7](https://github.com/b00t0x/WhateverXe/tree/0.8.7) · [Graphics v0.4.6](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.6)
 
 在 WhateverXe `0.8.3` 基础上，本机选择性保留与集成的修改主要包括：
 
@@ -11,11 +11,12 @@
 - 保留符合条件的 eDP 固件 `CTL2 bit3` handoff 状态，区分内屏与外部接口的控制字段。
 - 接受 framebuffer 映射最后不足一整页且满足 64 B 对齐的合法范围，并保留完整映射范围检查。
 - 结合上游 `0.8.3` 的掉电/唤醒恢复（`restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT`、`SystemSleepEvents`、`TGLRecovery`）补充停用游标、退场路径、`VBL path->fb` 校验与多输出电源释放保护。
-- R2 在精确匹配的 Tahoe 驱动上补充 RCS/CCS 共享渲染域复位与恢复。R3 的完整复位掩码与超时处理随试装驱动归档提供，附源码补丁和 CPU 测试。
+- R4 累积包含精确匹配的 Tahoe 驱动上的 RCS/CCS 共享渲染域复位、完整复位掩码、有界等待、以及无 ring 挂起报告时的 GT 唤醒计数处理。
+- VDEnc 转换只作用于已通过原生绑定的媒体命令段，保留原资源地址和原生提交逻辑。源码保留上游的命令包、提交适配和原始驱动字节校验测试。
 - 参照 Linux i915 的双像素时钟要求，修正 Display 13 watermark 的时钟单位换算，保留带宽、时序与实际读回保护，以适配内屏 120Hz 与外屏 144Hz。
 - `-wex-video-progressive-fix` 路径继续作为实验选项。R2 通过 228 项 CPU/mock 回归测试，R3 通过 229 项。
 
-`docs/graphics-source-sha256.json` 记录当前公开显卡源码的 478 个文件校验值。构建产物、开发依赖、上游发布工作流、本机日志和 Apple 驱动载荷未纳入源码快照。
+`docs/graphics-source-sha256.json` 记录当前公开显卡源码文件的校验值。
 
 `sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 

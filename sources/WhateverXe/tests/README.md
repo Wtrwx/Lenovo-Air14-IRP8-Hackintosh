@@ -24,6 +24,21 @@ an observed live recovery are required at those boundaries.
 The fixture checks original callback delegation and context restoration before
 the native recovery caller may republish work.
 
+`tgl_hang_wake` checks the no-ring hang report's GT wake balance and one
+delegation to the original reporter. The independent native callback models
+engine 1 releasing GT without acquiring it. Passing the test binary the exact
+accelerator file additionally checks the original native entry, bounds check,
+jump table, no-ring body and release call with negative byte perturbations.
+This models wake ownership and guards without running the donor's MMIO calls.
+
+`tgl_vdenc_cpp` checks packet expansion, reference layout and preserved native
+resource bindings within the marked segment. `tgl_vdenc` checks conversion
+before the original finalizer is called and preservation of its return value.
+`tgl_vdenc_native` verifies the matching Tahoe accelerator's symbols, guarded
+bytes and failed-route behavior. Run these jobs with
+`python3 tools/test.py --require 'tgl_vdenc*' --only 'tgl_vdenc*' --accelerator /path/to/AppleIntelTGLGraphics`.
+The native submission and GPU remain hardware-test boundaries.
+
 Apply these rules to implementation changes and test additions, corrections,
 merges and removals. An existing passing test is not an approved specification.
 The [check inventory](#independent-expectations-and-boundaries) describes selected

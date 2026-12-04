@@ -847,7 +847,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>WhateverXe-0.8.3-air14-r2-rcu-mode.kext</string>
+				<string>A14VD.kext</string>
 				<key>Comment</key>
 				<string>Candidate A: WhateverXe 0.8.3 + Air 14 ports (paired with WhateverXe-Graphics v0.4.4)</string>
 				<key>Enabled</key>
