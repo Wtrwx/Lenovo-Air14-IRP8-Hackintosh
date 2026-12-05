@@ -6,7 +6,7 @@
 
 **Air14 IRP8 · i5-1340P / AX211 · macOS Tahoe 26.7.2（25G332）**。发行包包含 OpenCore、内屏修复版 WhateverXe、内置麦克风驱动和 SHA‑256 校验文件。使用前请填写自己的设备标识并安装音频与图形依赖。发布页另附独立 WhateverXe 驱动和 AV1 工具。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05/Air14-IRP8-Tahoe-25G332-EFI.zip) · [GitHub 发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05) · [安装与适用范围](docs/efi-release.md)
 
-机身 HDMI 重连修复已在 GPU 预览第 2 版实测。外屏重插后恢复 `1920 × 1080 HiDPI @ 144Hz`，低延迟 H.264 硬编继续通过 1728 × 1080 测试。[下载新版 EFI](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05-gpu-preview.2/Air14-IRP8-Tahoe-25G332-EFI-GPU-HDMI-Lifecycle.zip) · [发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.2)
+GPU 预览第 3 版加入 AirPods A2DP 专项补丁，并包含已实测的 HDMI 重连修复。本机已验证 AirPods 媒体播放，跨设备切回 Mac 仍有启动延迟。[下载 GPU 预览 EFI](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05-gpu-preview.3/Air14-IRP8-Tahoe-25G332-EFI-GPU-AirPods-A2DP.zip) · [发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.3)
 
 ## 硬件与验证范围
 

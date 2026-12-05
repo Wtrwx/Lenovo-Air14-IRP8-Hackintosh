@@ -20,6 +20,8 @@
 
 `docs/graphics-source-sha256.json` 记录当前公开显卡源码文件的校验值。
 
+GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpcheck`，处理部分 Intel 控制器在 AirPods 快速重连时的时钟检查失败。[对应源码](https://github.com/hexxyan/BlueToolFixup-FixA2DP/tree/d8bd62a781d04f5593d03258f4092ec9403e7805) · [上游 PR](https://github.com/acidanthera/BrcmPatchRAM/pull/38)
+
 `sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 
 `tools/` 中新增的可复现用户态工具按仓库 BSD-3-Clause 许可提供：
