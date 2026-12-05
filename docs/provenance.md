@@ -13,6 +13,7 @@
 - 结合上游 `0.8.3` 的掉电/唤醒恢复（`restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT`、`SystemSleepEvents`、`TGLRecovery`）补充停用游标、退场路径、`VBL path->fb` 校验与多输出电源释放保护。
 - R4 累积包含精确匹配的 Tahoe 驱动上的 RCS/CCS 共享渲染域复位、完整复位掩码、有界等待、以及无 ring 挂起报告时的 GT 唤醒计数处理。
 - VDEnc 转换只作用于已通过原生绑定的媒体命令段，保留原资源地址和原生提交逻辑。源码保留上游的命令包、提交适配和原始驱动字节校验测试。
+- 源码还移植了 WhateverXe 0.8.7 的 GPU 队列等待、Metal 纹理复制和堆纹理深度读回修正，保留三项修正各自的原始驱动校验与启动条件。[队列等待](https://github.com/b00t0x/WhateverXe/commit/3dff3cdcbba3ae649742554fffc61516bd7bde86) · [内核导入](https://github.com/b00t0x/WhateverXe/commit/15488e28739090c58ef395be5e55bb9c384f4ce5) · [纹理复制](https://github.com/b00t0x/WhateverXe/commit/c3efafc4f306341f81bfe5ae4a3f2079ed5c6a3d) · [深度读回](https://github.com/b00t0x/WhateverXe/commit/ac070caa9f9828c2b717ce3b41169e5157032937)
 - 参照 Linux i915 的双像素时钟要求，修正 Display 13 watermark 的时钟单位换算，保留带宽、时序与实际读回保护，以适配内屏 120Hz 与外屏 144Hz。
 - `-wex-video-progressive-fix` 路径继续作为实验选项。R2 通过 228 项 CPU/mock 回归测试，R3 通过 229 项。
 

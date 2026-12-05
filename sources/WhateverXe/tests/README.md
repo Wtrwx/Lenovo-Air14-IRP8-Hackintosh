@@ -39,6 +39,23 @@ bytes and failed-route behavior. Run these jobs with
 `python3 tools/test.py --require 'tgl_vdenc*' --only 'tgl_vdenc*' --accelerator /path/to/AppleIntelTGLGraphics`.
 The native submission and GPU remain hardware-test boundaries.
 
+`tgl_push_wait` exercises the production scheduler wrapper, queue observation
+and native delegation. Queue retirement, a forward stamp on the same queue,
+or progress on its unfinished dependency can extend the wait. `tgl_push_wait_native` checks
+registration, kernel collection import binding and the accelerator readiness
+gate with a pinned donor.
+
+`tgl_blit_copy` checks replay before native texture-copy decoding and preserves
+the native decoder's arguments and result. `tgl_blit_copy_native` checks the
+registered callback and guarded bytes. `tgl_heap_depth_native` executes both
+donor depth decisions and checks dirty state, selected heap entries and
+rollback after a failed write. `accelerator_resources` checks that failing
+each installer reaches the accelerator probe's refusal path.
+
+Run the three original-driver modes with `--accelerator` and the matching
+`AppleIntelTGLGraphics` binary. Queue retirement, kernel write protection and
+rendered pixels require hardware validation.
+
 Apply these rules to implementation changes and test additions, corrections,
 merges and removals. An existing passing test is not an approved specification.
 The [check inventory](#independent-expectations-and-boundaries) describes selected
