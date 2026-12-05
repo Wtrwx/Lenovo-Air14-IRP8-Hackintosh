@@ -10,6 +10,7 @@ r=Path(__file__).resolve().parents[1]
 s=(r/'WhateverXe/kern_xe.cpp').read_text()
 names=['uint32_t XE::releaseDisplay13Path(', 'uint32_t XE::retireDisplay13Paths(',
        'uint32_t XE::wrapDisplay13FreeResources(', 'bool XE::display13RetirementHealthy(',
+       'bool XE::canDeferDisplay13HDMIRetirement(', 'bool XE::display13HDMIRetirementPending(',
        'bool XE::wrapDisplay13AllocateResources(', 'bool XE::retireDisplay13Controller(']
 functions='\n'.join(re.search(re.escape(n)+r'.*?\n\}',s,re.S).group() for n in names)
 code=(r/'tests/display13_retirement_fixture.cpp').read_text().replace('// FUNCTIONS',functions)
@@ -17,7 +18,7 @@ code=(r/'tests/display13_retirement_fixture.cpp').read_text().replace('// FUNCTI
 # at both allocation entrances; declarations alone cannot satisfy this check.
 assert 'return freed;' in s[s.index('bool XE::adlnFreeStoppedPipe('):s.index('uint32_t XE::releaseDisplay13Path(')]
 assert 'if(!retireDisplay13Controller(controller)){blocked(3);return;}' in s
-assert 'if(!display13RetirementHealthy())return false;' in s[s.index('bool XE::wrapTGLAllocatePathResources('):]
+assert 'if(!display13RetirementHealthy() || display13HDMIRetirementPending(fb))return false;' in s[s.index('bool XE::wrapTGLAllocatePathResources('):]
 install=s[s.index('bool XE::processDisplay13Retirement('):s.index('bool XE::display13RetirementHealthy(')]
 assert 'freeAll,wrapDisplay13FreeResources,orgDisplay13FreeResources' in install
 assert 'allocate,wrapDisplay13AllocateResources,orgDisplay13AllocateResources' in install
@@ -25,7 +26,10 @@ assert 'processDisplay13Retirement(patcher,index,address,size)' in s
 hooks=''
 if len(sys.argv)>1:
  donor=Path(sys.argv[1]).resolve();b=donor.read_bytes()
- assert hashlib.sha256(b).hexdigest()=='c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731'
+ assert hashlib.sha256(b).hexdigest() in {
+     'c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731',
+     '115a4616e862228a8c82df6e52ba41ac02b9750f116352ff3575aadcc950888e',
+ }
  symbols={line.split()[-1]:int(line.split()[0],16) for line in subprocess.check_output(['nm','-n',str(donor)],text=True).splitlines() if len(line.split())==3 and re.fullmatch('[0-9a-fA-F]+',line.split()[0])}
  for site,target in [(0x6780b,0x67e8e),(0x6ba3a,0x67e8e)]:
   assert b[site]==0xe8 and site+5+int.from_bytes(b[site+1:site+5],'little',signed=True)==target

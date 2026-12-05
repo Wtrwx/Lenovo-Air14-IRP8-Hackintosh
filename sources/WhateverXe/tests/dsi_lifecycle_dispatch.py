@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run production lifecycle entry points; no DSI request may reach donor writes."""
+"""Run production display lifecycle entry points with modeled native objects."""
 from pathlib import Path
 from production_source import read_source
 import re,subprocess,tempfile
@@ -7,39 +7,52 @@ root=Path(__file__).resolve().parents[1]
 s=read_source(root/'WhateverXe/kern_xe.cpp')
 functions='\n'.join(re.search(r'(?:static bool|uint32_t|void) (?:XE::)?'+name+r'\([^;{]*\{.*?\n\}',s,re.S)[0]
  for name in ['dsiCachePath','dsiLifecycleTarget','wrapDisplay13TCSetMode','wrapAlderLakeNDisableDisplay'])
+cursor_io=s[s.index('struct Display13FBIRQIO {'):s.index('static bool adlnIRQOwner(')]
 code=r'''
 #include "kern_display13_fb_memory.hpp"
 #include "kern_display13_cursor.hpp"
 #include "kern_display13_tc_lightup.hpp"
 #include <cassert>
 #include <cstdio>
+#include <vector>
 struct OSObject {alignas(8) uint8_t bytes[0x4B90]{};unsigned size=sizeof(bytes);
  OSObject *getMetaClass(){return this;}unsigned getClassSize(){return size;}};
-using IOService=OSObject;using IOLock=int;
-bool hostStopOK=false;
-unsigned depth=0,bindingCalls=0,modeCalls=0,stopCalls=0,notifications=0,modeResult=0,hostStops=0;
+using IOService=OSObject;using IOLock=int;using IORecursiveLock=int;
+bool hostStopOK=false,fixedHDMIPath=false,identityMatches=false;
+unsigned depth=0,fbDepth=0,bindingCalls=0,retiringCalls=0,modeCalls=0,stopCalls=0,notifications=0,modeResult=0,hostStops=0;
+uint32_t *frameCounter=nullptr;
 void IOLockLock(IOLock*){assert(!depth);++depth;}void IOLockUnlock(IOLock*){assert(depth==1);--depth;}
+void IORecursiveLockLock(IORecursiveLock*){assert(!depth && !fbDepth);++fbDepth;}
+void IORecursiveLockUnlock(IORecursiveLock*){assert(!depth && fbDepth==1);--fbDepth;}
 void adlnFault(bool &v,unsigned){assert(depth==1);v=true;}
-void IOSleep(unsigned){assert(false);}
-struct IOMemoryMap {uintptr_t getVirtualAddress(){assert(false);return 0;}size_t getLength(){return 0;}};
+void IOSleep(unsigned ms){assert(ms==1 && depth && fbDepth && frameCounter);++*frameCounter;}
+struct IOMemoryMap {uintptr_t base;uintptr_t getVirtualAddress(){return base;}};
+CURSOR_IO
 struct {IOLock *lock=nullptr;IOService *controller=nullptr;IOMemoryMap *map=nullptr;bool memoryFaulted=false,clockFaulted=false;
  struct {struct {bool faulted=false;}state;}bridge;struct {unsigned updating=0;}dbuf;
  struct {IOService *memoryFramebuffer=nullptr;bool wmProgramming=false,wmCommitting=false;}pipe[3];
  Display13Transcoder::Bindings transcoders;}display13FBPower;
-namespace TGLFBBinding {enum class Status{Unavailable,Complete};struct Readout{Status status{};unsigned pipe=0;};}
+namespace TGLFBBinding {enum class Status{Unavailable,Complete};enum class RetirementPhase {Stopped,Disabling};
+struct Readout{Status status{};unsigned pipe=0;};}
 TGLFBBinding::Readout adlnInspectPathBinding(IOService*,OSObject*,void*,unsigned){++bindingCalls;return {};}
-bool adlnWriterMappingBound(){return false;}
+TGLFBBinding::Readout adlnInspectRetiringPathBinding(IOService*,OSObject*,void*,unsigned,TGLFBBinding::RetirementPhase phase) {
+ assert(fbDepth && depth && phase==TGLFBBinding::RetirementPhase::Disabling);++retiringCalls;
+ return {identityMatches ? TGLFBBinding::Status::Complete : TGLFBBinding::Status::Unavailable,1};
+}
+bool adlnWriterMappingBound(){return display13FBPower.map && display13FBPower.map->base;}
 void adlnPublishMemory(const char*,unsigned,void*,size_t,bool=false){}
 IOService *panel=nullptr;bool dsiModeTarget(IOService *fb){return fb && fb==panel;}
 constexpr uint32_t kIOReturnNotReady=0xe00002d8;
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 uint32_t nativeMode(void*,void*,const void*){++modeCalls;return modeResult;}
-void nativeStop(IOService*,IOService*,OSObject*,uint8_t){++stopCalls;}
+void nativeStop(IOService*,IOService*,OSObject*,uint8_t){assert(!depth && !fbDepth);++stopCalls;}
 void notify(void*,void*,uint32_t value){assert(value==1);++notifications;}
 struct XE {
  struct Wiring{unsigned dsi=0;operator unsigned()const{return dsi;}}adlnOutputWiring;void *adlnPlatform=nullptr;
  uintptr_t orgDisplay13TCSetMode=reinterpret_cast<uintptr_t>(nativeMode),display13TCNotify=reinterpret_cast<uintptr_t>(notify);
  uintptr_t orgAlderLakeNDisableDisplay=reinterpret_cast<uintptr_t>(nativeStop);
+ bool display13HDMIRetirementRetryReady=false;
+ static bool canDeferDisplay13HDMIRetirement(IOService*,OSObject*,unsigned pipe){assert(depth&&fbDepth);return fixedHDMIPath&&pipe==1;}
  bool quiesceDSIPath(IOService*,IOService*,OSObject*){++hostStops;return hostStopOK;}
  static uint32_t wrapDisplay13TCSetMode(void*,void*,const void*);
  static void wrapAlderLakeNDisableDisplay(IOService*,IOService*,OSObject*,uint8_t);
@@ -81,9 +94,30 @@ int main(){
  xe.adlnOutputWiring.dsi=0;panel=&fb;modeResult=0;
  assert(!XE::wrapDisplay13TCSetMode(nullptr,nullptr,nullptr));
  XE::wrapAlderLakeNDisableDisplay(nullptr,nullptr,nullptr,0);assert(stopCalls==d+2 && !c.memoryFaulted);
- puts("PASS production DSI mode/disable dispatch: no donor entry or notifications, fault retention, ambiguous object rejection, external return behavior");
+
+ // Native gives the framebuffer a logical surface before disabling the
+ // path. A strict-binding refusal may still stop its exact published cursor.
+ IORecursiveLock fbLock;std::vector<uint32_t> registers(0x72300/4);
+ IOMemoryMap map{reinterpret_cast<uintptr_t>(registers.data())};
+ c.map=&map;c.pipe[1].memoryFramebuffer=&fb;
+ registers[0x45404/4]=0xFC0F;registers[0x71008/4]=0xC0000000;
+ registers[0x70080/4]=registers[0x71080/4]=0x10000027;
+ frameCounter=&registers[0x71040/4];
+ put(&fb,0x4220,&fbLock);put(&fb,0x4340,uintptr_t(0x4567000));put(&path,0x3644,2U);
+ put(&path,0x170,0x10000027U);put(&fb,0x4270,uint8_t(1));
+ xe.display13HDMIRetirementRetryReady=true;
+ XE::wrapAlderLakeNDisableDisplay(&controller,&fb,&path,0);
+ assert(!retiringCalls && registers[0x71080/4]==0x10000027 && stopCalls==d+3);
+ fixedHDMIPath=true;
+ XE::wrapAlderLakeNDisableDisplay(&controller,&fb,&path,0);
+ assert(retiringCalls==1 && registers[0x71080/4]==0x10000027 && stopCalls==d+4);
+ identityMatches=true;
+ XE::wrapAlderLakeNDisableDisplay(&controller,&fb,&path,0);
+ assert(retiringCalls==2 && !registers[0x71080/4] && registers[0x70080/4]==0x10000027 && *frameCounter==1 && stopCalls==d+5);
+ assert(!Display13FBMemory::field<uint32_t>(&path,0x170) && !Display13FBMemory::field<uint8_t>(&fb,0x4270));
+ puts("PASS DSI dispatch and native HDMI cursor stop before donor disable");
 }
-'''.replace('FUNCTIONS',functions)
+'''.replace('FUNCTIONS',functions).replace('CURSOR_IO',cursor_io)
 with tempfile.TemporaryDirectory(prefix='dsi-lifecycle-') as directory:
  p=Path(directory);(p/'test.cpp').write_text(code)
  subprocess.run(['clang++','-std=c++17','-O1','-fsanitize=address,undefined','-I'+str(root/'WhateverXe'),str(p/'test.cpp'),'-o',str(p/'test')],check=True)

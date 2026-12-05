@@ -1,4 +1,5 @@
 #include "kern_display13_fb_irq.hpp"
+#include "kern_display13_cursor.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <map>
@@ -25,6 +26,7 @@ struct IO {
         for(auto iir:{0x44448U,0x44468U,0x44478U,0x44488U}) {r[iir]=r[iir+4]=0;r[iir-4]=~0U;}
     }
     bool readable(uint32_t reg) {return reg<0x1000000;}
+    void delayUs(unsigned) {assert(false && "stopped-pipe correction must not wait under the IRQ lock");}
     void check(uint32_t reg) {
         for(unsigned p=0;p<3;++p)if((reg>=PipeIIR(p)-8 && reg<=PipeIIR(p)+4) ||
             (reg>=0x70000+p*0x1000 && reg<0x71000+p*0x1000))assert(powered(wells,p));
@@ -371,7 +373,9 @@ int main() {
      auto sw=io;sw.writes.clear();assert(parkStoppedPipe(sw,state,target,0,1,0)==Status::Unavailable && sw.writes.empty());
      auto queued=io;queued.writes.clear();assert(parkStoppedPipe(queued,state,target,0,0,pipeEvents(target))==Status::Unavailable && queued.writes.empty());
      auto active=io;active.r[0x70180+target*0x1000]=Enable;active.writes.clear();
-     assert(parkStoppedPipe(active,state,target,0,0,0)==Status::Topology && active.writes.empty());
+     StopEvidence held;
+     assert(parkStoppedPipe(active,state,target,0,0,0,&held)==Status::Topology && active.writes.empty());
+     assert(held.reg==0x70180+target*0x1000 && held.value==Enable && held.pipe==target);
      const auto before=io.r;io.writes.clear();io.reads.clear();
      io.r[PipeIIR(target)]=8;io.r[DSBInterrupt(target,0)]|=1;
      assert(parkStoppedPipe(io,state,target,0,0,pipeEvents(1-target))==Status::Complete && state.active==(1U<<(1-target)));
@@ -385,6 +389,47 @@ int main() {
     {IO io;State state;assert(enable(io,state)==Status::Complete);assert(disable(io,state)==Status::Complete);
      io.r[0x70008]=0;io.rejectRegister=PipeIIR(0)+4;
      assert(parkStoppedPipe(io,state,0,0,0,0)==Status::Readback && state.faulted && !(io.r[Master]&Enable));}
+    // HDMI unplug leaves a cursor behind on the old pipe. Only the proven
+    // stopped pipe can be corrected before its IRQ bank/backing is retired.
+    {
+     IO io;State state;io.r[0x71008]=0xC0000000;
+     assert(enable(io,state,0,NativeGT,3)==Status::Complete && disable(io,state)==Status::Complete);
+     io.r[0x71008]=0;io.r[0x71040]=10;io.r[0x71080]=0x10000027;io.r[0x71084]=0x02000000;io.r[0x71088]=40;
+     io.r[0x70080]=0x10000027;io.writes.clear();io.reads.clear();
+     using Display13Cursor::parkRetiringPipe;
+     auto ordinary=io;auto ordinaryState=state;
+     auto result=parkRetiringPipe(ordinary,ordinary,ordinaryState,1,0,0,0,false);
+     assert(result.status==Status::Topology && !result.retryable && ordinary.writes.empty());
+
+     const std::pair<uint32_t,uint32_t> live[] {{0x71008,0x40000000},{0x61400,Enable},
+         {0x71480,Enable},{DSBControl(1,2),1},{0x71480,UINT32_MAX},{0x71080,UINT32_MAX}};
+     for(auto blocker:live) {
+         auto suspect=io;auto copy=state;suspect.r[blocker.first]=blocker.second;
+         result=parkRetiringPipe(suspect,suspect,copy,1,0,0,0,true);
+         assert(result.status==Status::Topology && result.blocker.reg==blocker.first && result.blocker.value==blocker.second);
+         assert(result.retryable==(blocker.second!=UINT32_MAX) && copy.active==3 && suspect.writes.empty());
+     }
+
+     auto delayed=io;auto delayedState=state;delayed.rejectRegister=0x71080;
+     result=parkRetiringPipe(delayed,delayed,delayedState,1,0,0,0,true);
+     assert(result.status==Status::Topology && result.retryable && delayedState.active==3 &&
+         result.cursor.status==Display13Cursor::Status::Timeout && !result.cursor.waitUs);
+     assert((delayed.writes==std::vector<uint32_t>{0x71080,0x71088,0x71084}));
+     delayed.rejectRegister=UINT32_MAX;
+     assert(parkRetiringPipe(delayed,delayed,delayedState,1,0,0,0,true).status==Status::Complete && delayedState.active==1);
+
+     auto failed=io;auto failedState=state;failed.rejectRegister=PipeIIR(1)+4;
+     result=parkRetiringPipe(failed,failed,failedState,1,0,0,0,true);
+     assert(result.status==Status::Readback && failedState.faulted && !result.retryable);
+
+     result=parkRetiringPipe(io,io,state,1,0,0,pipeEvents(0),true);
+     assert(result.status==Status::Complete && !result.retryable && state.active==1 &&
+         result.blocker.reg==0x71080 && result.cursor.writes==3 && !result.cursor.waitUs);
+     assert(io.r[0x70008]==0xC0000000 && io.r[0x70080]==0x10000027 && !(io.r[0x71080]&63));
+     for(auto reg:io.writes)assert(reg==0x71080 || reg==0x71088 || reg==0x71084 ||
+         reg==PipeIIR(1)-4 || reg==PipeIIR(1)+4 || reg==PipeIIR(1) ||
+         reg==DSBInterrupt(1,0) || reg==DSBInterrupt(1,1) || reg==DSBInterrupt(1,2));
+    }
     // Dual idle HPD retains every real pipe/DSB/PCH completion, including
     // after the boot FB identity is gone; no current FB index participates.
     {IO io;State state;io.r[0x71008]=Enable;assert(enable(io,state,0,NativeGT,3)==Status::Complete);

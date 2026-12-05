@@ -9,9 +9,18 @@ arrays={n:re.search(n+r'\[\]=\{([^}]+)',functions).group(1) for n in ['clientEnt
 assert s.count('processFramebufferAGDC(patcher,index,address,size)')==1
 if len(sys.argv)>1:
  b=Path(sys.argv[1]).read_bytes()
- assert hashlib.sha256(b).hexdigest() in ['c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731','8f83afbe21f216ed18ea798c10d91b7b4fd990b62a5740832c1f90137722c32f']
+ assert hashlib.sha256(b).hexdigest() in {
+  'c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731',
+  '8f83afbe21f216ed18ea798c10d91b7b4fd990b62a5740832c1f90137722c32f',
+  '115a4616e862228a8c82df6e52ba41ac02b9750f116352ff3575aadcc950888e',
+ }
  for key,offset in [('clientEntry',0x273b4),('callbackEntry',0x69df2),('dispatch',0x69e1e)]:
   expected=bytes(int(x,0) for x in arrays[key].split(','));assert b[offset:offset+len(expected)]==expected
+ # Donor copies the request into the same framebuffer that freeResources resets.
+ assert b[0x66f6e:0x66f74]==bytes.fromhex('554889e55350')
+ assert b[0x67000:0x6700c]==bytes.fromhex('488dbb09020000bacc3d0000')
+ assert b[0x67081]==0xe8
+ assert 0x67086+int.from_bytes(b[0x67082:0x67086],'little',signed=True)==0x67272
 code=r'''
 #include "kern_framebuffer_donor.hpp"
 #include <cassert>
@@ -47,7 +56,7 @@ struct XE {
  uint32_t framebufferProtocolCalls=0;void *framebufferStartedController=nullptr;
  uintptr_t orgFramebufferUserClient=0,orgFramebufferAGDCCallback=0;
  bool processFramebufferAGDC(KernelPatcher &,size_t,uintptr_t,size_t);
- bool processDisplay13TrialAGDC(KernelPatcher &,size_t,uintptr_t,size_t){return true;}
+ bool processDisplay13ResourceCommit(KernelPatcher &,size_t,uintptr_t,size_t){return true;}
  static uint32_t wrapFramebufferUserClient(IOService *,void *,void *,uint32_t,void **);
  static uint32_t wrapFramebufferAGDCCallback(IOService *,uint32_t,unsigned long,uint32_t);
  static void observeFramebufferUserClient(IOService*,uint32_t,void**,uint32_t){};

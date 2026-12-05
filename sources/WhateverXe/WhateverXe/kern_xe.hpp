@@ -196,6 +196,7 @@ private:
     bool adlnNativeReady {false};
 	bool display13FramebufferRequested {false};
 	bool display13FBPowerReferencesReady {false};
+    bool display13NativeEmptyHDMIPutReady {};
 	bool display13FBClockReadoutHooksReady {false};
 	bool display13FBClockSetHookReady {false};
 	bool display13FBEngineEnableHookReady {false};
@@ -405,9 +406,10 @@ private:
     mach_vm_address_t orgDisplay13FBEnable {},orgAlderLakeNConnectionAttr {},orgAlderLakeNPortDDC {},orgDisplay13FBDDC {};
     static uint32_t wrapDisplay13FBEnable(IOService *fb);
     bool processFramebufferAGDC(KernelPatcher &,size_t,mach_vm_address_t,size_t);
-    bool processDisplay13TrialAGDC(KernelPatcher &,size_t,mach_vm_address_t,size_t);
-    static uint32_t wrapDisplay13TrialCommit(void *,void *,void *);
-    mach_vm_address_t orgDisplay13TrialCommit {};
+    bool processDisplay13ResourceCommit(KernelPatcher &,size_t,mach_vm_address_t,size_t);
+    static uint32_t wrapDisplay13ResourceCommit(void *,void *,void *);
+    mach_vm_address_t orgDisplay13ResourceCommit {};
+    bool display13HDMIRetirementRetryReady {};
     mach_vm_address_t orgFramebufferUserClient {},orgFramebufferAGDCCallback {};
     static uint32_t wrapFramebufferUserClient(IOService *,void *,void *,uint32_t,void **);
     static uint32_t wrapFramebufferAGDCCallback(IOService *,uint32_t,unsigned long,uint32_t);
@@ -494,7 +496,9 @@ private:
 	static bool wrapAlderLakeNScanoutAllocate(IOService *framebuffer);
 	static void wrapAlderLakeNScanoutSetup(IOService *framebuffer);
 	static void wrapAlderLakeNScanoutFree(IOService *framebuffer);
-	static bool adlnFreeStoppedPipe(IOService *framebuffer);
+	static bool adlnFreeStoppedPipe(IOService *framebuffer,bool *deferred=nullptr);
+    static bool canDeferDisplay13HDMIRetirement(IOService *,OSObject *,unsigned);
+    static bool display13HDMIRetirementPending(void *);
 	static void wrapAlderLakeNFreePath(IOService *framebuffer,OSObject *path);
 	mach_vm_address_t orgAlderLakeNFreePath {};
     bool processDisplay13Retirement(KernelPatcher &,size_t,mach_vm_address_t,size_t);

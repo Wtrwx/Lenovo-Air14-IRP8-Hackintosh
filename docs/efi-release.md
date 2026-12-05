@@ -9,6 +9,8 @@
 | macOS | Tahoe 26.7.2（25G332） |
 | OpenCore | 1.0.8 |
 
+GPU 预览第 2 版包含实测通过的机身 HDMI 重连修复，沿用同一系统和安装步骤。请从该版发布页下载对应 ZIP 和校验文件。[GPU 预览第 2 版](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.2)
+
 下载预编译 ZIP 和发布页上的 `SHA256SUMS.txt`。ZIP 内含 `EFI/BOOT`、`EFI/OC`、组件来源及许可证。`A14VD.kext` 是本机从内置 EFI 启动并验证的驱动，保留 Air14 R4 的内屏路径并移植 WhateverXe 0.8.7 的 H.264 VDEnc 修正。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05/Air14-IRP8-Tahoe-25G332-EFI.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05)
 
 1. 在下载目录运行 `shasum -a 256 --ignore-missing -c SHA256SUMS.txt`，再解压 EFI ZIP。

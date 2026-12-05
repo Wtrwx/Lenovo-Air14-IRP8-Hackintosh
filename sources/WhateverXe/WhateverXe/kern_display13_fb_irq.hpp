@@ -400,14 +400,15 @@ constexpr uint32_t pipeEvents(unsigned pipe) {
 // handlers. queued is the actual native E08 word, never a fabricated zero.
 // Hardware STOP_ACK/idle DSB qualify retirement; this function stops only the
 // target bank's notifications. PCH HDMI, GT and every other pipe are preserved.
-template<class IO> Status parkStoppedPipe(IO &io,State &s,unsigned pipe,unsigned handlers,unsigned softwareHandlers,uint32_t queued) {
+template<class IO> Status parkStoppedPipe(IO &io,State &s,unsigned pipe,unsigned handlers,unsigned softwareHandlers,uint32_t queued,StopEvidence *e=nullptr) {
+    if(e)*e={};
     if(s.faulted)return Status::Faulted;
     if(!s.begun || pipe>=3 || !(s.configured&(1U<<pipe)))return Status::Unavailable;
     const auto master=io.read(Master);
     if(master==UINT32_MAX)return Status::Readback;
     if((master&Enable) || handlers || softwareHandlers || (queued&pipeEvents(pipe)))return Status::Unavailable;
     if(!powered(io.read(Driver),pipe))return Status::Power;
-    if(!consumersStopped(io,1U<<pipe,s.transcoders))return Status::Topology;
+    if(!consumersStopped(io,1U<<pipe,s.transcoders,e))return Status::Topology;
     const auto iir=PipeIIR(pipe),ier=io.read(iir+4),imr=io.read(iir-4);
     // IMR=all ones is the valid fully masked state, including a re-park.
     if(ier==UINT32_MAX)return Status::Readback;
@@ -422,7 +423,7 @@ template<class IO> Status parkStoppedPipe(IO &io,State &s,unsigned pipe,unsigned
     const auto stale=io.read(iir)&PipeOwned;if(stale)io.write(iir,stale);
     if((io.read(iir+4)&PipeOwned) || (~io.read(iir-4)&PipeOwned))return fail(io,s,Status::Readback);
     for(unsigned d=0;d<3;++d)if(io.read(DSBInterrupt(pipe,d))&0xF0000)return fail(io,s,Status::Readback);
-    if(!consumersStopped(io,1U<<pipe,s.transcoders))return fail(io,s,Status::Topology);
+    if(!consumersStopped(io,1U<<pipe,s.transcoders,e))return fail(io,s,Status::Topology);
     s.active&=~(1U<<pipe);return Status::Complete;
 }
 // Caller has masked the master, drained native handlers and stopped all

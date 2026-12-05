@@ -56,6 +56,23 @@ Run the three original-driver modes with `--accelerator` and the matching
 `AppleIntelTGLGraphics` binary. Queue retirement, kernel write protection and
 rendered pixels require hardware validation.
 
+`display13_hdmi_power` exercises the installed DDI put callback and the
+production bridge. The donor returns immediately when its counter is zero.
+After a qualified Air14 HDMI release, repeated zero-count calls preserve
+the internal panel and permit subsequent HDMI acquisition. Stale shadow
+counters and retained ownership continue to fail. The optional
+`display13_hdmi_power_native` mode validates the actual donor branch and its
+return path. The IRQ scheduler and HDMI signaling remain live-test boundaries.
+
+`dsi_lifecycle_dispatch` exercises the pre-disable HDMI cursor stop after
+strict framebuffer association fails. `tgl_fb_binding` independently checks
+the published path and native logical-buffer case. `display13_fb_irq` verifies
+that a stopped HDMI pipe can retire a lone cursor and park only its own IRQs.
+An active peer, pending cursor latch, unknown readback, and true IRQ readback
+failure exercise preservation, retry, and fault paths. These CPU tests model
+the native objects and MMIO. Actual hotplug and power transitions require
+hardware validation.
+
 Apply these rules to implementation changes and test additions, corrections,
 merges and removals. An existing passing test is not an approved specification.
 The [check inventory](#independent-expectations-and-boundaries) describes selected

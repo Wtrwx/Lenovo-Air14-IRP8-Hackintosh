@@ -8,8 +8,23 @@
 #define kern_display13_power_bridge_hpp
 #include "kern_display13_power.hpp"
 #include <stddef.h>
+#include <string.h>
 
 namespace Display13Power {
+// The Tahoe donor branches on its DDI reference count before subtracting.
+// The zero branch only logs and returns, without touching power registers.
+inline bool nativeEmptyDDIPutKnown(const uint8_t *image,size_t size) {
+    constexpr uint32_t countTest=0x5AA9E,emptyReturn=0x5AABC;
+    const uint8_t test[]{0x89,0xF0,0x8B,0x4C,0x87,0x30,0x85,0xC9,0x74,0x14};
+    const uint8_t leave[]{
+        0x89,0xF2,0x48,0xFF,0x05,0x73,0x6E,0x08,0x00,0x48,0x8D,0x3D,0xEF,0x0B,0x05,0x00,
+        0x48,0x8D,0x35,0x19,0x06,0x05,0x00,0x31,0xC0,0x48,0x83,0xC4,0x18,0x5B,0x41,0x5C,
+        0x41,0x5D,0x41,0x5E,0x41,0x5F,0x5D,0xE9
+    };
+    return image && size>=emptyReturn+sizeof(leave) &&
+        !memcmp(image+countTest,test,sizeof(test)) && !memcmp(image+emptyReturn,leave,sizeof(leave));
+}
+
 inline uint32_t nativeScope(unsigned pg) {
     uint32_t domains = bit(Domain::PipeA);
     if (pg >= 2) domains |= bit(Domain::PW2);
@@ -181,11 +196,18 @@ struct NativeBridge {
         ++ddiRefs[port]; r.status = Status::Complete;
         return r;
     }
-    template<class IO> Result putDDI(IO &io, unsigned port) {
+    template<class IO> Result putDDI(IO &io, unsigned port,bool nativeEmptyHDMIPut=false) {
         Result r;
         if (!begun || state.faulted || state.suspended) return r;
         if (!acceptsPort(port)) { r.status = Status::InvalidDomains; return r; }
-        if (!ddiRefs[port]) { r.status = Status::Unbalanced; return r; }
+        if (!ddiRefs[port]) {
+            const auto &lease=ddiLease[port];
+            const bool released=nativeEmptyHDMIPut && port==1 && state.ready &&
+                !lease.owner && !lease.domains && !state.refs[static_cast<unsigned>(Domain::DDIB)] &&
+                !(state.owned&bit(Domain::DDIB)) && (bootPort!=port || !bootDDIProtected);
+            r.status=released ? Status::Complete : Status::Unbalanced;
+            return r;
+        }
         if (port == bootPort && ddiRefs[port] == 1 && bootDDIProtected) { r.status = Status::Unbalanced; return r; }
         if (ddiRefs[port] == 1) {
             r = release(io,state,ddiLease[port]);

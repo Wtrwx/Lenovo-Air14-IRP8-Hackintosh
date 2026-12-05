@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the opt-in boot-retirement wrapper's native ordering and refusals."""
+"""Exercise HDMI retry and DSI boot retirement before the native request copy."""
 from pathlib import Path
 import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'WhateverXe/kern_xe.cpp').read_text()
-functions='\n'.join(re.search(r'(?:uint32_t|void \*) XE::'+n+r'\(.*?\n\}',s,re.S).group() for n in ['wrapDisplay13TrialCommit'])
+functions=re.search(r'uint32_t XE::wrapDisplay13ResourceCommit\(.*?\n\}',s,re.S).group()
 code=r'''
 #include "kern_display13_fb_memory.hpp"
 #include <cassert>
@@ -16,22 +16,30 @@ using IOService=OSObject;
 namespace TGLFBBinding {enum class Status {Unavailable,Complete};struct Readout {Status status=Status::Complete;unsigned ddi=1;};}
 struct Wiring{};
 bool trial=true,healthy=true,selected=true,bound=true;
+bool pending=false;
+constexpr uint32_t kIOReturnNotReady=0xe00002d8;
 TGLFBBinding::Readout adlnInspectPathBinding(IOService*,OSObject*,void*,Wiring){return {bound?TGLFBBinding::Status::Complete:TGLFBBinding::Status::Unavailable,1};}
 namespace Display13FBTopology {bool selected(void*,uint32_t*,Wiring){return ::selected;}}
 bool checkKernelArgument(const char*){return trial;}
 struct IORegistryEntry {static IORegistryEntry*getRegistryRoot(){static IORegistryEntry r;return &r;}template<class...T>void setProperty(T...){} };
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 OSObject ctl,fb,path,oldPort,newPort;unsigned nativeCalls=0,freeCalls=0,freeError=0;bool fbPresent=true;
-unsigned native(void *c,void*,void*){assert(c==&ctl);++nativeCalls;return 123;}
+using IORecursiveLock=int;
+IORecursiveLock lock{};
+bool pendingClearedByOtherThread=false;
+void IORecursiveLockLock(IORecursiveLock *m){assert(m==&lock && !*m);++*m;if(pendingClearedByOtherThread)pending=false;}
+void IORecursiveLockUnlock(IORecursiveLock *m){assert(m==&lock && *m==1);--*m;}
+unsigned native(void *c,void*,void*){assert(c==&ctl && !lock);++nativeCalls;return 123;}
 OSObject *lookup(unsigned index){return index==3?&newPort:nullptr;}
 struct XE {
  bool display13FramebufferRequested=true;void*adlnPlatform=nullptr;Wiring adlnOutputWiring;
- uintptr_t tglPortByDDI=(uintptr_t)lookup,orgDisplay13TrialCommit=(uintptr_t)native;
+ uintptr_t tglPortByDDI=(uintptr_t)lookup,orgDisplay13ResourceCommit=(uintptr_t)native;
  static XE *callbackXE;
  static void *tglResourceFB(void *c,unsigned i){return c==&ctl&&i==0&&fbPresent?&fb:nullptr;}
  static bool display13RetirementHealthy(){return healthy;}
- static unsigned wrapDisplay13FreeResources(void *f){assert(f==&fb&&!nativeCalls);++freeCalls;return freeError;}
- static uint32_t wrapDisplay13TrialCommit(void*,void*,void*);
+ static bool display13HDMIRetirementPending(void *f){return f==&fb && pending;}
+ static unsigned wrapDisplay13FreeResources(void *f){assert(f==&fb&&!nativeCalls&&(trial || lock));++freeCalls;return freeError;}
+ static uint32_t wrapDisplay13ResourceCommit(void*,void*,void*);
 } state;
 XE *XE::callbackXE=&state;
 FUNCTIONS
@@ -55,13 +63,26 @@ int main(){
    case 21:freeError=77;break;case 22:put(path,0x3644,2u);break;
    case 23:put(path,0x3648,&newPort);break;
   }
-  const auto result=XE::wrapDisplay13TrialCommit(&ctl,req,out);
+  const auto result=XE::wrapDisplay13ResourceCommit(&ctl,req,out);
   const bool retires=bad==0||bad==21||bad==22;
   assert(freeCalls==unsigned(retires));assert(nativeCalls==unsigned(bad!=21));
   assert(result==(bad==21?77u:123u));
  }
- assert(XE::wrapDisplay13TrialCommit(&ctl,nullptr,nullptr)==123);
- puts("PASS trial retirement: native stop before replacement, failure propagation, opt-in and live-resource refusals");
+ trial=false;pending=true;fbPresent=true;
+ uint32_t req[32]={1},out[32]{};
+ put(ctl,0x9b8,&lock);
+ for(unsigned scenario=0;scenario<5;++scenario){
+  pending=true;pendingClearedByOtherThread=scenario==4;
+  healthy=scenario!=2;freeError=scenario==1?kIOReturnNotReady:0;req[4]=scenario==3?1:0;
+  nativeCalls=freeCalls=0;
+  const auto result=XE::wrapDisplay13ResourceCommit(&ctl,req,out);
+  assert(result==((scenario==1 || scenario==2)?kIOReturnNotReady:123));
+  assert(freeCalls==unsigned(scenario<2));
+  assert(nativeCalls==unsigned(scenario==0 || scenario>=3));
+  assert(!lock);
+ }
+ assert(XE::wrapDisplay13ResourceCommit(&ctl,nullptr,nullptr)==123);
+ puts("PASS Display13 resource commit: HDMI retirement retry precedes native copy; DSI trial behavior preserved");
 }
 '''.replace('FUNCTIONS',functions)
 with tempfile.TemporaryDirectory(prefix='wex-trial-retire-') as d:

@@ -20,6 +20,7 @@ struct IORegistryEntry {static IORegistryEntry *getRegistryRoot(){static IORegis
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 #define OSSafeReleaseNULL(p) do{if(p){p->release();p=nullptr;}}while(0)
 constexpr uint32_t kIOReturnNotReady=0xe00002d8;
+constexpr uint32_t kIOReturnBusy=0xe00002d5;
 namespace Display13FBTopology {bool multiOutputWiring(unsigned w){return w!=0;}}
 namespace TGLFBBinding {enum class Status {Unavailable,Complete};struct Readout {Status status{};unsigned pipe{},ddi{};};}
 namespace Display13WM {enum class Status {Unavailable,Complete};}
@@ -28,8 +29,8 @@ namespace Display13DBUF {
  static bool refuseDetach;static unsigned detachCalls;
  template<class IO>Status detach(IO&,State&,unsigned){++detachCalls;return refuseDetach?Status::Conflict:Status::Complete;}
 }
-struct Pipe {IOService *memoryFramebuffer{};uintptr_t publishedScanout{};bool destroyingPath{};
- int powerPath{},memory{},scanout{};uint64_t watermarkClockHz{};unsigned wmPending{};};
+struct Pipe {IOService *memoryFramebuffer{};uintptr_t publishedScanout{};bool destroyingPath{},hdmiRetirementPending{};
+ struct {uintptr_t path{};}powerPath;int memory{},scanout{};uint64_t watermarkClockHz{};unsigned wmPending{};};
 struct Power {int *lock{};IOService *controller{};void *map{};bool memoryFaulted{};
  struct Bridge {unsigned forgotten{};void forgetBootPath(uintptr_t){++forgotten;}}bridge;
  Pipe pipe[3];Display13DBUF::State dbuf;}display13FBPower;
@@ -43,8 +44,12 @@ static uintptr_t dsiLogicalSurface(IOService*){return 0;}
 struct XE {
  bool display13FramebufferRequested=true;struct Wiring{unsigned value=0x78,dsi=0;operator unsigned()const{return value;}Wiring &operator=(unsigned v){value=v;return *this;}}adlnOutputWiring;void *adlnPlatform{};
  uintptr_t orgAlderLakeNFreePath{},orgDisplay13FreeResources{},orgDisplay13AllocateResources{};
+ bool display13HDMIRetirementRetryReady{},hdmiPort{};
  bool disposeDSIPath(IOService*,OSObject*);
- static bool adlnFreeStoppedPipe(IOService*);
+ static bool adlnFreeStoppedPipe(IOService*,bool *deferred=nullptr);
+ static bool display13HDMIPort(void *);
+ static bool canDeferDisplay13HDMIRetirement(IOService *,OSObject *,unsigned);
+ static bool display13HDMIRetirementPending(void *);
  static void wrapAlderLakeNFreePath(IOService*,OSObject*);
  static void drainDisplay13TCMode(unsigned ddi) {
   assert(ddi==3 && ctlDepth && !ownerDepth);
@@ -66,10 +71,12 @@ static unsigned failure,memoryCalls,pathCalls,postCalls,transactionStops,allocCa
 static uintptr_t backing=0x1234000;
 static unsigned (*agdc)(void*,void*);
 static void *frame=fb;
-bool XE::adlnFreeStoppedPipe(IOService*f){
+bool XE::display13HDMIPort(void *port){return state.hdmiPort && port==peer;}
+bool XE::adlnFreeStoppedPipe(IOService*f,bool *deferred){
  // Substitute the native memory/IRQ leaf, not releaseDisplay13Path. Production
  // code must check its return AND actual slot/backing state before disposal.
  ++memoryCalls;if(failure==1)return false;
+ if(failure==7){if(deferred)*deferred=true;return false;}
  if(failure==2)return true; // false success: outstanding backing must reject it
  put(f,0x4288,uint8_t(0xff));put(f,0x4348,uintptr_t(0));
  display13FBPower.pipe[0].publishedScanout=0;return true;
@@ -110,6 +117,7 @@ void setup(uintptr_t native){
  put(path,0x32b0,frame);put(path,0x3648,static_cast<void*>(peer));put(path,0x3644,2U);
  display13FBPower={};auto &c=display13FBPower;c.lock=&ownerMutex;c.controller=reinterpret_cast<IOService*>(ctl);
  c.pipe[0].memoryFramebuffer=reinterpret_cast<IOService*>(fb);c.pipe[0].memoryFramebuffer->retain();c.pipe[0].publishedScanout=backing;
+ c.pipe[0].powerPath.path=reinterpret_cast<uintptr_t>(path);
  c.pipe[1].memoryFramebuffer=reinterpret_cast<IOService*>(peer);c.pipe[1].publishedScanout=0x5678000;c.pipe[1].wmPending=7;
  display13FBSysMem={};display13FBIRQ.admittedPipes=3;
  Display13DBUF::refuseDetach=failure==3;Display13DBUF::detachCalls=0;
@@ -131,6 +139,26 @@ int main(int argc,char**argv){
   hook(image+cave,(uintptr_t)XE::wrapDisplay13FreeResources);call(image,ReleaseCall,cave);
   hook(image+cave+32,(uintptr_t)zero);call(image,0x67f5e,cave+32);
   native=(uintptr_t)(image+0x67e8e);agdc=(decltype(agdc))(image+0x6ba08);
+ }
+ for(unsigned temporary:{5U,7U}){
+  failure=temporary;setup(native);state.display13HDMIRetirementRetryReady=state.hdmiPort=true;
+  unsigned handle=1;
+  assert(agdc(ctl,&handle)==kIOReturnNotReady && !display13FBPower.memoryFaulted);
+  assert(XE::display13HDMIRetirementPending(fb) && !XE::display13HDMIRetirementPending(peer));
+  assert(!XE::wrapDisplay13AllocateResources(fb) && !allocCalls && !postCalls && !pathCalls);
+  assert(Display13FBMemory::field<uintptr_t>(fb,0x4348)==backing);
+  assert(XE::wrapDisplay13AllocateResources(peer) && allocCalls==1);
+  failure=0;
+  assert(agdc(ctl,&handle)==0 && pathCalls==1 && !XE::display13HDMIRetirementPending(fb));
+  assert(XE::wrapDisplay13AllocateResources(fb) && allocCalls==2);
+ }
+ for(unsigned permanent:{3U,5U,7U}){
+  failure=permanent;setup(native);state.display13HDMIRetirementRetryReady=true;
+  state.hdmiPort=permanent!=7;
+  if(permanent==5)display13FBPower.pipe[0].powerPath.path=0;
+  unsigned handle=1;
+  assert(agdc(ctl,&handle)==kIOReturnNotReady && display13FBPower.memoryFaulted);
+  assert(!XE::display13HDMIRetirementPending(fb) && !XE::wrapDisplay13AllocateResources(fb));
  }
  for(failure=0;failure<7;++failure){
   setup(native);const auto peerBefore=display13FBPower.pipe[1];unsigned handle=1;
@@ -170,5 +198,5 @@ int main(int argc,char**argv){
  assert(!XE::wrapDisplay13FreeResources(fb) && pathCalls==1 && postCalls==4);
  assert(Display13FBMemory::field<uintptr_t>(fb,0x4340)==0x4567000); // opaque to path release
  if(image)munmap(image,bytes);
- puts("PASS D13 production path/loop/return: memory refusal, false memory success, DDB refusal after partial release, no progress, active path, excess count, AGDC error, allocation/pool blocking, peer preservation and success");
+ puts("PASS Display13 retirement: retained HDMI retry, peer isolation, unsafe refusal and native cleanup");
 }

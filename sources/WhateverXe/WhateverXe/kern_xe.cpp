@@ -4930,7 +4930,7 @@ struct Display13FBPipeContext {
     Display13FBMemory::SurfaceReadout scanout;
     volatile uintptr_t publishedScanout {},setupThread {};
     Display13WM::Plan wm[2];
-    bool wmProgramming {},wmCommitting {},destroyingPath {};
+    bool wmProgramming {},wmCommitting {},destroyingPath {},hdmiRetirementPending {};
     Display13WM::Program wmProgram[2];
     Display13WM::Latch wmLatch;
     uint32_t wmPending {},wmSurface[2] {};
@@ -5215,6 +5215,19 @@ struct Display13FBIRQIO {
 	uint32_t read(uint32_t reg) const {return *reinterpret_cast<volatile uint32_t *>(base+reg);}
 	void write(uint32_t reg,uint32_t value) {*reinterpret_cast<volatile uint32_t *>(base+reg)=value;}
 };
+struct Display13FBCursorIO : Display13FBIRQIO {
+    uint32_t bank;
+    void write(uint32_t reg,uint32_t value) {
+        if(reg==0x70080+bank || reg==0x70088+bank || reg==0x70084+bank)
+            Display13FBIRQIO::write(reg,value);
+    }
+    void delayUs(unsigned us) {IOSleep(us/1000);}
+};
+static void adlnClearCursorCache(IOService *fb,OSObject *path) {
+    // Keep the donor's visible/control cache consistent with the stopped cursor.
+    *reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(path)+0x170)=0;
+    *reinterpret_cast<uint8_t *>(reinterpret_cast<uint8_t *>(fb)+0x4270)=0;
+}
 static bool adlnIRQOwner(IOService *controller) {
 	return controller && controller==__atomic_load_n(&display13FBIRQ.controller,__ATOMIC_ACQUIRE);
 }
@@ -5702,6 +5715,11 @@ bool XE::processDisplay13Framebuffer(KernelPatcher &patcher,size_t index,mach_vm
  if(hostRPSRequested)hostRPSReady=xelpInstallHostRPS(patcher,index,address,size);
  IORegistryEntry::getRegistryRoot()->setProperty("N97HostRPSRequested",hostRPSRequested);
  IORegistryEntry::getRegistryRoot()->setProperty("N97HostRPSReady",hostRPSReady);
+    const auto &wiring=adlnOutputWiring;
+    const bool fixedHDMI=tglDeviceId==0xA7A0 && wiring.described() &&
+        wiring.panel==1 && wiring.hdmi==2 && wiring.selected()==3 && wiring.ddc[1]==2;
+    const bool emptyDDIPutKnown=fixedHDMI &&
+        Display13Power::nativeEmptyDDIPutKnown(reinterpret_cast<const uint8_t *>(address),size);
 	KernelPatcher::RouteRequest references[] {
 		{symbols[0],wrapAlderLakeNPowerInit,orgAlderLakeNPowerReferences[0]},
 		{symbols[1],wrapAlderLakeNPowerGetPG,orgAlderLakeNPowerReferences[1]},
@@ -5713,6 +5731,9 @@ bool XE::processDisplay13Framebuffer(KernelPatcher &patcher,size_t index,mach_vm
 	};
 	display13FBPowerReferencesReady=display13FBPower.lock && patcher.routeMultiple(index,references,arrsize(references),address,size);
 	patcher.clearError();
+    display13NativeEmptyHDMIPutReady=display13FBPowerReferencesReady && emptyDDIPutKnown;
+    if(fixedHDMI)IORegistryEntry::getRegistryRoot()->setProperty(
+        "WEXDisplay13HDMIEmptyDDIPutReady",display13NativeEmptyHDMIPutReady);
 	IORegistryEntry::getRegistryRoot()->setProperty("N97FBPowerReferenceHooksReady",display13FBPowerReferencesReady);
 	static const char *clockSymbols[] {
 		"__ZN31AppleIntelFramebufferController11initCDClockEv",
@@ -6002,16 +6023,38 @@ bool XE::display13RetirementHealthy() {
     return ok;
 }
 
+// Caller owns the display state lock and the native framebuffer lock.
+bool XE::canDeferDisplay13HDMIRetirement(IOService *fb,OSObject *path,unsigned pipe) {
+    auto &c=display13FBPower;
+    if(!callbackXE->display13HDMIRetirementRetryReady || pipe>=3 ||
+       c.memoryFaulted || c.dbuf.faulted ||
+       c.pipe[pipe].memoryFramebuffer!=fb ||
+       c.pipe[pipe].powerPath.path!=reinterpret_cast<uintptr_t>(path) ||
+       Display13FBMemory::field<uint32_t>(fb,0x49e8)!=1 ||
+       !Display13FBMemory::field<uint8_t>(fb,0x1e7))return false;
+    return display13HDMIPort(Display13FBMemory::field<OSObject *>(path,0x3648));
+}
+
+bool XE::display13HDMIRetirementPending(void *raw) {
+    auto &c=display13FBPower;
+    if(!callbackXE->display13HDMIRetirementRetryReady || !raw || !c.lock)return false;
+    IOLockLock(c.lock);
+    const auto pipe=Display13FBMemory::boundPipe(c.pipe,static_cast<IOService *>(raw));
+    const bool pending=pipe<3 && c.pipe[pipe].hdmiRetirementPending;
+    IOLockUnlock(c.lock);
+    return pending;
+}
+
 bool XE::wrapDisplay13AllocateResources(void *fb) {
     // Failed retirement retains the native allocated flag/path and WEX owner.
     // Do not start another allocation after a partial native memory cleanup.
-    if(!display13RetirementHealthy())return false;
+    if(!display13RetirementHealthy() || display13HDMIRetirementPending(fb))return false;
     return FunctionCast(wrapDisplay13AllocateResources,callbackXE->orgDisplay13AllocateResources)(fb);
 }
 
 uint32_t XE::retireDisplay13Paths(void *raw) {
     auto fb=static_cast<IOService *>(raw);auto &c=display13FBPower;
-    const auto fail=[&]() {
+    const auto fail=[&]() -> uint32_t {
         if(c.lock){IOLockLock(c.lock);adlnFault(c.memoryFaulted,__LINE__);IOLockUnlock(c.lock);}
         return kIOReturnNotReady;
     };
@@ -6027,9 +6070,21 @@ uint32_t XE::retireDisplay13Paths(void *raw) {
         if(!count)break;
         auto path=Display13FBMemory::field<OSObject *>(fb,0x49f0);
         if(count>2 || !path || path->getMetaClass()->getClassSize()<0x3730 ||
-           Display13FBMemory::field<void *>(path,0x32b0)!=fb ||
-           Display13FBMemory::field<uint32_t>(path,0x3644)==2) {error=fail();break;}
+           Display13FBMemory::field<void *>(path,0x32b0)!=fb) {error=fail();break;}
+        if(Display13FBMemory::field<uint32_t>(path,0x3644)==2) {
+            bool deferred=false;
+            if(c.lock) {
+                IOLockLock(c.lock);
+                const auto pipe=Display13FBMemory::boundPipe(c.pipe,fb);
+                deferred=canDeferDisplay13HDMIRetirement(fb,path,pipe);
+                if(deferred)c.pipe[pipe].hdmiRetirementPending=true;
+                IOLockUnlock(c.lock);
+            }
+            error=deferred ? uint32_t(kIOReturnBusy) : fail();
+            break;
+        }
         error=releaseDisplay13Path(fb,path);
+        if(error==uint32_t(kIOReturnBusy))break;
         if(error || Display13FBMemory::field<uint32_t>(fb,0x49e8)!=count-1) {error=fail();break;}
     }
     if(!error && Display13FBMemory::field<uint32_t>(fb,0x49e8))error=fail();
@@ -6047,13 +6102,17 @@ uint32_t XE::wrapDisplay13FreeResources(void *raw) {
     reinterpret_cast<void (*)(void *)>(callbackXE->orgDisplay13FreeResources)(raw);
     const auto count=Display13FBMemory::field<uint32_t>(fb,0x49e8);
     const auto allocated=Display13FBMemory::field<uint8_t>(fb,0x1e7);
-    const auto result=display13RetirementHealthy() && !count && !allocated ? 0U : uint32_t(kIOReturnNotReady);
-    if(result && c.lock){IOLockLock(c.lock);adlnFault(c.memoryFaulted,__LINE__);IOLockUnlock(c.lock);}
+    const bool healthy=display13RetirementHealthy();
+    const auto result=healthy && !count && !allocated ? 0U : uint32_t(kIOReturnNotReady);
+    const bool deferred=healthy && count==1 && allocated && display13HDMIRetirementPending(fb);
+    if(result && !deferred && c.lock){IOLockLock(c.lock);adlnFault(c.memoryFaulted,__LINE__);IOLockUnlock(c.lock);}
     // The native abort epilogue preserves allocated/path count. The memory
     // adapter also keeps a sticky fault if suffix cleanup could not finish.
     IORecursiveLockUnlock(mutex);
     uint32_t record[]={1,Display13FBMemory::field<uint32_t>(fb,0x1dc),before,count,allocated,result};
-    IORegistryEntry::getRegistryRoot()->setProperty("WEXDisplay13Retirement",record,sizeof(record));
+    auto root=IORegistryEntry::getRegistryRoot();
+    root->setProperty("WEXDisplay13Retirement",record,sizeof(record));
+    if(deferred)root->setProperty("WEXDisplay13HDMIRetirementDeferred",record,sizeof(record));
     return result;
 }
 
@@ -8518,29 +8577,55 @@ bool XE::processFramebufferAGDC(KernelPatcher &patcher,size_t index,mach_vm_addr
         {callback,wrapFramebufferAGDCCallback,orgFramebufferAGDCCallback}
     };
     bool ready=patcher.routeMultipleShort(index,routes,arrsize(routes),address,size);patcher.clearError();
-    if(ready)ready=processDisplay13TrialAGDC(patcher,index,address,size);
+    if(ready)ready=processDisplay13ResourceCommit(patcher,index,address,size);
     IORegistryEntry::getRegistryRoot()->setProperty("WEXDisplay13AGDCGuardReady",ready);
     return ready;
 }
 
-// This belongs to the opt-in DSI bootstrap experiment, not the USB-C backend.
-// A disconnected temporary boot port needs an explicit native retirement when
-// policy first replaces it. Real DSI support can remove this experiment whole.
-bool XE::processDisplay13TrialAGDC(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
-    if(!display13FramebufferRequested || !checkKernelArgument("-wex-dsi-hdmi-test"))return true;
+// Retry qualified HDMI retirement before the donor copies the replacement
+// resource request into the framebuffer that the native cleanup clears.
+bool XE::processDisplay13ResourceCommit(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
+    const bool trial=checkKernelArgument("-wex-dsi-hdmi-test");
+    const auto &wiring=adlnOutputWiring;
+    const bool fixedHDMI=tglDeviceId==0xA7A0 && wiring.described() && wiring.panel==1 && wiring.hdmi==2 &&
+        wiring.selected()==3 && wiring.ddc[1]==2;
+    if(!display13FramebufferRequested || (!trial && !fixedHDMI))return true;
     const char *symbol="__ZN31AppleIntelFramebufferController30commitResourceConfigurationSetEP30AGDCResourceConfigurationSet_tS1_";
     const auto fn=patcher.solveSymbol<mach_vm_address_t>(index,symbol,address,size);patcher.clearError();
     const uint8_t entry[]={0x55,0x48,0x89,0xe5,0x53,0x50};
-    if(size<=0x670B9 || fn!=address+0x66F6E || memcmp(reinterpret_cast<void *>(fn),entry,sizeof(entry)))return false;
-    KernelPatcher::RouteRequest route(symbol,wrapDisplay13TrialCommit,orgDisplay13TrialCommit);
-    const bool ready=patcher.routeMultipleShort(index,&route,1,address,size);patcher.clearError();return ready;
+    const uint8_t copyRequest[]={0x48,0x8d,0xbb,0x09,0x02,0x00,0x00,0xba,0xcc,0x3d,0x00,0x00};
+    const bool known=size>0x670B9 && fn==address+0x66F6E &&
+        !memcmp(reinterpret_cast<void *>(fn),entry,sizeof(entry)) &&
+        !memcmp(reinterpret_cast<void *>(address+0x67000),copyRequest,sizeof(copyRequest));
+    KernelPatcher::RouteRequest route(symbol,wrapDisplay13ResourceCommit,orgDisplay13ResourceCommit);
+    const bool ready=known && patcher.routeMultipleShort(index,&route,1,address,size);
+    patcher.clearError();
+    display13HDMIRetirementRetryReady=ready && fixedHDMI;
+    if(fixedHDMI)IORegistryEntry::getRegistryRoot()->setProperty("WEXDisplay13HDMIRetirementRetryReady",display13HDMIRetirementRetryReady);
+    return ready || !trial;
 }
 
-uint32_t XE::wrapDisplay13TrialCommit(void *controller,void *request,void *output) {
+uint32_t XE::wrapDisplay13ResourceCommit(void *controller,void *request,void *output) {
     auto req=static_cast<uint32_t *>(request);
     const auto count=req ? req[0]:0;
     const auto index=req && output && count && count<=16 ? req[4]:UINT32_MAX;
     auto fb=tglResourceFB(controller,index);
+    if(index<3 && display13HDMIRetirementPending(fb)) {
+        auto mutex=Display13FBMemory::field<IORecursiveLock *>(controller,0x9b8);
+        if(!mutex)return kIOReturnNotReady;
+        // Serialize against a concurrent native free. Drop the lock before
+        // calling the donor commit so the new allocation uses its usual order.
+        IORecursiveLockLock(mutex);
+        uint32_t retired=0;
+        if(display13HDMIRetirementPending(fb)) {
+            retired=display13RetirementHealthy() ?
+                wrapDisplay13FreeResources(fb) : uint32_t(kIOReturnNotReady);
+        }
+        IORecursiveLockUnlock(mutex);
+        uint32_t record[]={1,index,retired};
+        IORegistryEntry::getRegistryRoot()->setProperty("WEXDisplay13HDMIRetirementRetry",record,sizeof(record));
+        if(retired)return retired;
+    }
     // Opt-in DSI handoff trial only: an unplugged temporary boot connector
     // never becomes online, so policy does not retire its boot allocation.
     // Use the normal stop/free path before committing a different live port.
@@ -8573,7 +8658,7 @@ uint32_t XE::wrapDisplay13TrialCommit(void *controller,void *request,void *outpu
             if(retired)return retired;
         }
     }
-    return FunctionCast(wrapDisplay13TrialCommit,callbackXE->orgDisplay13TrialCommit)(controller,request,output);
+    return FunctionCast(wrapDisplay13ResourceCommit,callbackXE->orgDisplay13ResourceCommit)(controller,request,output);
 }
 
 uint32_t XE::wrapFramebufferUserClient(IOService *fb,void *task,void *security,uint32_t type,void **client) {
@@ -9350,9 +9435,13 @@ void XE::wrapAlderLakeNScanoutFree(IOService *fb) {
 // A stopped-pipe release owns only its memory/IRQ/DDB consumers. It does not
 // stop shared CDCLK/engine or destroy the native path/DDI power lease.
 static TGLFBBinding::Readout adlnInspectRetiringPathBinding(IOService *fb,OSObject *path,
-                                                 const void *platform,const Display13OutputWiring &wiring,bool attached=true) {
-    const auto strict=adlnInspectPathBinding(fb,path,platform,wiring,attached);
-    if(strict.status==TGLFBBinding::Status::Complete || wiring.dsi)return strict;
+                                                 const void *platform,const Display13OutputWiring &wiring,
+                                                 TGLFBBinding::RetirementPhase phase=TGLFBBinding::RetirementPhase::Stopped) {
+    if(phase==TGLFBBinding::RetirementPhase::Stopped) {
+        const auto strict=adlnInspectPathBinding(fb,path,platform,wiring,true);
+        if(strict.status==TGLFBBinding::Status::Complete || wiring.dsi)return strict;
+    }
+    if(wiring.dsi)return {};
 	auto controller=static_cast<IOService *>(display13FBPower.controller);
 	if(!controller || !fb || !path || controller->getMetaClass()->getClassSize()<0x1C20 ||
 		fb->getMetaClass()->getClassSize()<0x4B90 || path->getMetaClass()->getClassSize()<0x3730)return {};
@@ -9366,11 +9455,12 @@ static TGLFBBinding::Readout adlnInspectRetiringPathBinding(IOService *fb,OSObje
     const auto pipe=Display13FBMemory::boundPipe(display13FBPower.pipe,fb);
     if(pipe>=3)return {};
     return TGLFBBinding::inspectRetiring(objects,Display13FBTopology::boundPorts(platform,wiring),
-        display13FBPower.pipe[pipe].powerPath,pipe);
+        display13FBPower.pipe[pipe].powerPath,pipe,phase);
 }
 
-bool XE::adlnFreeStoppedPipe(IOService *fb) {
+bool XE::adlnFreeStoppedPipe(IOService *fb,bool *deferred) {
     auto &c=display13FBPower;auto &irq=display13FBIRQ;
+    if(deferred)*deferred=false;
     if(!c.lock || !display13FBSysMem.retireLock || !fb || fb->getMetaClass()->getClassSize()<0x4B90)return false;
     auto mutex=Display13FBMemory::field<IORecursiveLock *>(fb,0x4220);if(!mutex)return false;
     IORecursiveLockLock(mutex);
@@ -9378,6 +9468,7 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
     IORecursiveLockLock(display13FBSysMem.retireLock);IOLockLock(c.lock);
     const auto pipe=Display13FBMemory::boundPipe(c.pipe,fb);
     uint64_t record[32] {2,pipe};bool freed=false,held=false;uint32_t master=0,blocked=0;bool enabled=false;
+    Display13Cursor::PipeRetirement retirement;
     auto controller=static_cast<IOService *>(c.controller);
     const auto slot=Display13FBMemory::field<uint8_t>(fb,0x4288);
     const auto count=controller ? Display13FBMemory::field<uint8_t>(controller,0xDF5) : 0;
@@ -9385,7 +9476,8 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
     const auto mask=controller ? Display13FBMemory::field<uint32_t>(controller,0xDF0) : 0;
     const auto surface=Display13FBMemory::field<uintptr_t>(fb,0x4348);
     const auto pool=slot<3 ? Display13FBMemory::pool(controller,slot) : Display13FBMemory::Pool {};
-    const auto binding=adlnInspectRetiringPathBinding(fb,Display13FBMemory::singlePath<OSObject *>(fb),callbackXE->adlnPlatform,callbackXE->adlnOutputWiring);
+    auto path=Display13FBMemory::singlePath<OSObject *>(fb);
+    const auto binding=adlnInspectRetiringPathBinding(fb,path,callbackXE->adlnPlatform,callbackXE->adlnOutputWiring);
     bool pinned=false;for(const auto &stored:display13FBSysMem.slot)if(stored.framebuffer==fb && stored.buffer)pinned=true;
     const auto logical=callbackXE->adlnOutputWiring.dsi ? dsiLogicalSurface(fb) : Display13FBMemory::field<uintptr_t>(fb,0x4340);
     const bool noResource=controller && slot==0xFF && !surface && !pinned &&
@@ -9421,6 +9513,8 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
                 c.pipe[pipe].scanout.record==surface) : (slot<3 && Display13FBMemory::same(pool,backing.pool)));
         record[3]=static_cast<uint32_t>(backing.status);
         if(ready) {
+            const bool recoverHDMI=deferred && binding.ddi==1 && adlnWriterMappingBound() &&
+                irq.base==c.map->getVirtualAddress();
             Display13FBIRQIO io {irq.base};const auto saved=IOSimpleLockLockDisableInterrupt(irq.lock);
             master=io.read(Display13FBIRQ::Master);enabled=irq.state.enabled;blocked=irq.blockedPipes;
             record[4]=irq.handlers;record[5]=irq.softwareHandlers;
@@ -9428,15 +9522,24 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
             const auto aux=__atomic_load_n(reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(controller)+0xE0C),__ATOMIC_ACQUIRE);
             const auto hpd=__atomic_load_n(reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(controller)+0xE10),__ATOMIC_ACQUIRE);
             record[6]=queued;record[7]=aux;record[8]=hpd;
-            ready=!irq.quiescing && !irq.state.faulted && master!=UINT32_MAX && !irq.handlers && !irq.softwareHandlers &&
-                !(queued&Display13FBIRQ::pipeEvents(pipe)) && !aux && !(hpd&(3U<<(2*binding.ddi)));
+            const bool valid=!irq.state.faulted && master!=UINT32_MAX;
+            const bool busy=irq.quiescing || irq.handlers || irq.softwareHandlers ||
+                (queued&Display13FBIRQ::pipeEvents(pipe)) || aux || (hpd&(3U<<(2*binding.ddi)));
+            if(deferred)*deferred=valid && busy;
+            ready=valid && !busy;
             if(ready) {
                 // Mask/drain without waiting under FB/owner locks. DE collect
                 // stays disabled through native free; native SW queue/FD4 and
                 // GT callbacks remain intact for another pipe's old events.
                 io.write(Display13FBIRQ::Master,0);irq.state.enabled=false;irq.quiescing=true;irq.blockedPipes|=1U<<pipe;held=true;
-                const auto parked=Display13FBIRQ::parkStoppedPipe(io,irq.state,pipe,irq.handlers,irq.softwareHandlers,queued);
-                record[9]=static_cast<uint32_t>(parked);ready=parked==Display13FBIRQ::Status::Complete;
+                Display13FBCursorIO cursorIO {{irq.base},pipe*0x1000};
+                retirement=Display13Cursor::parkRetiringPipe(io,cursorIO,irq.state,pipe,
+                    irq.handlers,irq.softwareHandlers,queued,recoverHDMI);
+                if(retirement.cursor.status==Display13Cursor::Status::Complete)
+                    adlnClearCursorCache(fb,path);
+                if(deferred)*deferred=retirement.retryable;
+                record[9]=static_cast<uint32_t>(retirement.status);
+                ready=retirement.status==Display13FBIRQ::Status::Complete;
             }
             IOSimpleLockUnlockEnableInterrupt(irq.lock,saved);
         }
@@ -9476,7 +9579,7 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
         if(!irq.state.faulted) {irq.state.enabled=enabled;io.write(Display13FBIRQ::Master,master&Display13FBIRQ::Enable);}
         adlnIRQCache(controller,io);IOSimpleLockUnlockEnableInterrupt(irq.lock,saved);
     }
-    if(!freed) {
+    if(!freed && !(deferred && *deferred)) {
         if(!c.firstFaultLine)SYSLOG("display", "stopped-memory-refused v2 pipe=%u entryReady=%u binding=%u bindingPipe=%u flags=%u noResource=%u pinned=%u logical=%u published=%u backing=%u parked=%u stopped=%u finalReady=%u slot=%u",
             pipe,unsigned(record[24]),unsigned(record[25]),unsigned(record[26]),unsigned(record[27]),unsigned(record[28]),
             unsigned(record[29]),unsigned(record[30]),unsigned(record[31]),unsigned(record[3]),unsigned(record[9]),unsigned(record[10]),unsigned(ready),unsigned(slot));
@@ -9486,6 +9589,12 @@ bool XE::adlnFreeStoppedPipe(IOService *fb) {
     record[19]=pool.state;record[20]=binding.ddi;record[21]=held;record[22]=c.dbuf.consumers;record[23]=c.dbuf.unretired;
     IOLockUnlock(c.lock);IORecursiveLockUnlock(display13FBSysMem.retireLock);IORecursiveLockUnlock(mutex);
     adlnPublishMemory("N97FBStoppedMemoryFree",pipe,record,sizeof(record));
+    if(retirement.blocker.reg) {
+        uint32_t stop[] {1,retirement.blocker.reg,retirement.blocker.value,retirement.blocker.pipe,
+            static_cast<uint32_t>(retirement.status),retirement.retryable,
+            static_cast<uint32_t>(retirement.cursor.status),retirement.cursor.writes};
+        adlnPublishMemory("N97FBStoppedPipeBlock",pipe,stop,sizeof(stop),true);
+    }
     return freed;
 }
 
@@ -9524,9 +9633,16 @@ uint32_t XE::releaseDisplay13Path(IOService *fb,OSObject *path) {
     record[32]=evidence.index;record[33]=evidence.count;record[34]=evidence.arrayLink;
     record[35]=Display13FBMemory::field<uint32_t>(path,0x3644);record[36]=countOffset;
     record[37]=reinterpret_cast<uintptr_t>(fb);
+    const bool mayDefer=selected && canDeferDisplay13HDMIRetirement(fb,path,pipe);
     IOLockUnlock(c.lock);
-    const bool memoryReleased=!selected || adlnFreeStoppedPipe(fb);
+    bool deferred=false;
+    const bool memoryReleased=!selected || adlnFreeStoppedPipe(fb,mayDefer?&deferred:nullptr);
     IOLockLock(c.lock);
+    if(deferred && canDeferDisplay13HDMIRetirement(fb,path,pipe)) {
+        c.pipe[pipe].hdmiRetirementPending=true;
+        IOLockUnlock(c.lock);IORecursiveLockUnlock(mutex);path->release();fb->release();
+        return kIOReturnBusy;
+    }
     record[22]=memoryReleased;
     if(selected) {
         c.pipe[pipe].destroyingPath=true;
@@ -9572,6 +9688,7 @@ uint32_t XE::releaseDisplay13Path(IOService *fb,OSObject *path) {
             c.bridge.forgetBootPath(reinterpret_cast<uintptr_t>(path));
             withdrawn=__atomic_exchange_n(&c.pipe[pipe].memoryFramebuffer,static_cast<IOService *>(nullptr),__ATOMIC_ACQ_REL);
             c.pipe[pipe].powerPath={};
+            c.pipe[pipe].hdmiRetirementPending=false;
             __atomic_fetch_and(&display13FBIRQ.admittedPipes,~(1U<<pipe),__ATOMIC_RELEASE);
             c.pipe[pipe].memory={};c.pipe[pipe].scanout={};c.pipe[pipe].watermarkClockHz=0;c.pipe[pipe].wmPending=0;
         } else adlnFault(c.memoryFaulted,__LINE__);
@@ -10167,29 +10284,26 @@ void XE::wrapAlderLakeNDisableDisplay(IOService *controller,IOService *fb,OSObje
 	}
 	auto &c=display13FBPower;Display13Cursor::Result result;bool selected=false;unsigned pipe=UINT32_MAX;
 	if(c.lock && controller==c.controller && fb && fb->getMetaClass()->getClassSize()>=0x4B90 && path && path->getMetaClass()->getClassSize()>=0x3730) {
+        auto mutex=callbackXE->display13HDMIRetirementRetryReady ?
+            Display13FBMemory::field<IORecursiveLock *>(fb,0x4220) : nullptr;
+        if(mutex)IORecursiveLockLock(mutex);
 		IOLockLock(c.lock);
 		pipe=Display13FBMemory::boundPipe(c.pipe,fb);
-		const auto binding=adlnInspectPathBinding(fb,path,callbackXE->adlnPlatform,callbackXE->adlnOutputWiring);
+		auto binding=adlnInspectPathBinding(fb,path,callbackXE->adlnPlatform,callbackXE->adlnOutputWiring);
+        if(mutex && binding.status!=TGLFBBinding::Status::Complete && canDeferDisplay13HDMIRetirement(fb,path,pipe))
+            binding=adlnInspectRetiringPathBinding(fb,path,callbackXE->adlnPlatform,callbackXE->adlnOutputWiring,
+                TGLFBBinding::RetirementPhase::Disabling);
 		selected=pipe<3 && binding.status==TGLFBBinding::Status::Complete && binding.pipe==pipe &&
 			Display13FBMemory::field<uint32_t>(path,0x3644)==2 &&
 			!c.bridge.state.faulted && !c.clockFaulted && !(c.dbuf.updating&(1U<<pipe)) &&
 			!c.pipe[pipe].wmProgramming && !c.pipe[pipe].wmCommitting && adlnWriterMappingBound();
 		if(selected) {
-			struct IO {
-				IOMemoryMap *map;uint32_t bank;
-				bool readable(uint32_t r) {return map && map->getVirtualAddress() && map->getLength()==0x1000000 && r<map->getLength();}
-				uint32_t read(uint32_t r) {return *reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress()+r);}
-				void write(uint32_t r,uint32_t v) {if(r==0x70080+bank || r==0x70088+bank || r==0x70084+bank)*reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress()+r)=v;}
-				void delayUs(unsigned us) {IOSleep(us/1000);}
-			} io {c.map,pipe*0x1000};
+			Display13FBCursorIO io {{c.map->getVirtualAddress()},pipe*0x1000};
 			result=Display13Cursor::stop(io,pipe,c.transcoders);
-			if(result.status==Display13Cursor::Status::Complete) {
-				// Keep the donor's visible/control cache consistent with the stopped cursor.
-				*reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(path)+0x170)=0;
-				*reinterpret_cast<uint8_t *>(reinterpret_cast<uint8_t *>(fb)+0x4270)=0;
-			}
+			if(result.status==Display13Cursor::Status::Complete)adlnClearCursorCache(fb,path);
 		}
 		IOLockUnlock(c.lock);
+        if(mutex)IORecursiveLockUnlock(mutex);
 	}
 	uint64_t record[] {2,selected,static_cast<uint32_t>(result.status),result.before,result.after,result.frameBefore,result.frameAfter,result.writes,result.waitUs,mode,pipe};
 	adlnPublishMemory("N97FBCursorStop",pipe,record,sizeof(record));
@@ -11436,7 +11550,7 @@ bool XE::adlnPowerReference(void *power,uint32_t operation,uint32_t domain) {
 	IOWorkLoop *acquiredGate=nullptr;
 	Display13FBIRQ::PowerReleaseScope releaseScope;uint64_t irqRelease[19] {};
 	bool previousQuiescing=false;uint32_t previousBlocked=0;
-	bool disableEngine=false;
+	bool disableEngine=false,ignoredEmptyDDIPut=false;
 	IOLockLock(c.lock);
 	check[3]=c.bridge.state.faulted;check[4]=c.bridge.state.suspended;check[5]=c.bridge.begun;
 	check[6]=power==c.power;check[7]=c.controller && Display13Power::objectAssociations(power,0x80,c.controller,0xC60);
@@ -11559,7 +11673,16 @@ bool XE::adlnPowerReference(void *power,uint32_t operation,uint32_t domain) {
 			case 1: result=c.bridge.getPG(io,domain);break;
 			case 2: result=c.bridge.putPG(io,domain);break;
 			case 3: result=c.bridge.getDDI(io,domain);break;
-			case 4: result=c.bridge.putDDI(io,domain);break;
+            case 4: {
+                // A fast HDMI reconnect can run native clock cleanup again
+                // after the path has returned its last DDI-B reference.
+                const bool empty=callbackXE->display13NativeEmptyHDMIPutReady && domain==1 &&
+                    c.bridge.bootPort==0 && !c.bridge.nativeDDIRefs(domain) &&
+                    !Display13FBMemory::field<uint32_t>(power,0x34);
+                result=c.bridge.putDDI(io,domain,empty);
+                ignoredEmptyDDIPut=empty && result.status==Display13Power::Status::Complete;
+                break;
+            }
 			case 5: result=c.bridge.getAUX(io,domain);break;
             case 6: result=c.bridge.putAUX(io,domain);break;
             default: result.status=Display13Power::Status::InvalidDomains;break;
@@ -11592,6 +11715,10 @@ bool XE::adlnPowerReference(void *power,uint32_t operation,uint32_t domain) {
     auxRecord[8]=c.bridge.state.initialAUX;auxRecord[9]=c.bridge.auxLease[auxPort].domains;
 	IOLockUnlock(c.lock);
 	adlnPublishPowerRecord("N97FBPower",record);
+    if(ignoredEmptyDDIPut && result.status==Display13Power::Status::Complete) {
+        uint64_t entry[]{1,record[1],domain};
+        IORegistryEntry::getRegistryRoot()->setProperty("WEXDisplay13HDMIEmptyDDIPut",entry,sizeof(entry));
+    }
 	if(display13TraceEnabled)IORegistryEntry::getRegistryRoot()->setProperty("N97FBPowerContext",context,sizeof(context));
 	if(gateEvidence[0])IORegistryEntry::getRegistryRoot()->setProperty("N97FBPowerReleaseGate",gateEvidence,sizeof(gateEvidence));
 	if(irqRelease[0])IORegistryEntry::getRegistryRoot()->setProperty("N97FBPowerReleaseIRQ",irqRelease,sizeof(irqRelease));
@@ -19481,7 +19608,7 @@ void XE::tglObserveConfig(void *controller, void *request, void *output, bool te
 }
 
 bool XE::wrapTGLAllocatePathResources(void *fb, uint32_t portIndex, uint32_t stream) {
- if(!display13RetirementHealthy())return false;
+ if(!display13RetirementHealthy() || display13HDMIRetirementPending(fb))return false;
  FramebufferDonor::Call admission(callbackXE->framebufferProtocolCalls);
  if(!admission){return false;}
 	SYSLOG("igfx", "TGL330 resources enter ddi=%u stream=%u", portIndex, stream);

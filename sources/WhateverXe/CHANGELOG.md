@@ -2,6 +2,8 @@
 
 ## 0.8.3-air14-r2
 
+- Preserve direct HDMI reconnect on the Air14 when Tahoe repeats a completed display power release.
+- Finish retiring the Air14 HDMI cursor and retry a deferred display release before allocating the replacement path on Tahoe.
 - Restore render and compute ring state after a shared render-domain reset on the Air14 Tahoe driver pair.
 
 ## 0.8.3

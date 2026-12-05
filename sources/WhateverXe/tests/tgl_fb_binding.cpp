@@ -37,7 +37,15 @@ int main() {
      auto bad=p;bad.path^=1;assert(check(bad).status!=Status::Complete);
      bad=p;bad.framebuffer^=1;assert(check(bad).status!=Status::Complete);
      bad=p;bad.binding.ddi=2;assert(check(bad).status!=Status::Complete);
-     put(x.path,0x3644,uint32_t(2));assert(check(p).status!=Status::Complete);put(x.path,0x3644,uint32_t(1));
+     auto disabling=[&](const PublishedPath &v){return inspectRetiring(x.objects(owner),
+         Display13FBTopology::boundPorts(x.platform,x.wiring),v,1,RetirementPhase::Disabling);};
+     assert(disabling(p).status!=Status::Complete);
+     put(x.path,0x3644,uint32_t(2));
+     assert(x.inspect(true,owner).status==Status::Association);
+     assert(check(p).status!=Status::Complete && disabling(p).status==Status::Complete);
+     assert(disabling(bad).status!=Status::Complete);
+     put(x.fb,0x49F0,static_cast<const void *>(x.plane));assert(disabling(p).status!=Status::Complete);
+     put(x.fb,0x49F0,static_cast<const void *>(x.path));put(x.path,0x3644,uint32_t(1));
      put(x.ctl,0xE49,uint8_t(1));assert(check(p).status!=Status::Complete);put(x.ctl,0xE49,uint8_t(0));
      put(x.ctl,0xC0,uintptr_t(0));assert(check(p).status!=Status::Complete);put(x.ctl,0xC0,owner);
      put(x.plane,0x70,uintptr_t(0));assert(check(p).status!=Status::Complete);
