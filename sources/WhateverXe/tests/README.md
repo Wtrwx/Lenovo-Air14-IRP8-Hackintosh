@@ -73,6 +73,14 @@ failure exercise preservation, retry, and fault paths. These CPU tests model
 the native objects and MMIO. Actual hotplug and power transitions require
 hardware validation.
 
+`tgl_completion_cache_native` executes the original Tahoe completion emitter
+after the production installer/runtime admission has selected its patch sites.
+The Air14 opt-in changes the completion stamp's cache fields and preserves the
+separate notification, write address, stamp, address-space selection, and
+preceding flush. The fixture exercises the existing two-site selection,
+ineligible devices and donors, a refused patch, and a partial patch. Live
+graphics execution and hang frequency require hardware validation.
+
 Apply these rules to implementation changes and test additions, corrections,
 merges and removals. An existing passing test is not an approved specification.
 The [check inventory](#independent-expectations-and-boundaries) describes selected

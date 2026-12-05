@@ -15,6 +15,7 @@
 - VDEnc 转换只作用于已通过原生绑定的媒体命令段，保留原资源地址和原生提交逻辑。源码保留上游的命令包、提交适配和原始驱动字节校验测试。
 - 源码还移植了 WhateverXe 0.8.7 的 GPU 队列等待、Metal 纹理复制和堆纹理深度读回修正，保留三项修正各自的原始驱动校验与启动条件。[队列等待](https://github.com/b00t0x/WhateverXe/commit/3dff3cdcbba3ae649742554fffc61516bd7bde86) · [内核导入](https://github.com/b00t0x/WhateverXe/commit/15488e28739090c58ef395be5e55bb9c384f4ce5) · [纹理复制](https://github.com/b00t0x/WhateverXe/commit/c3efafc4f306341f81bfe5ae4a3f2079ed5c6a3d) · [深度读回](https://github.com/b00t0x/WhateverXe/commit/ac070caa9f9828c2b717ce3b41169e5157032937)
 - GPU 预览第 2 版修复 Air14 机身 HDMI 重连时的旧路径与游标清理，并允许重试尚未完成的释放。精确匹配的原生空 DDI 电源释放会在无所有权和无计数时直接返回。源代码回归涵盖同一显卡上的其他显示管线。[实机验证](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.2)
+- GPU 预览第 4 版在 Air14 物理 `8086:A7A0` rev `0x04`、Tahoe 和匹配的显卡驱动上，试用 RCS 完成标记写回的缓存刷新替代路径。原生地址、标记和独立通知保留，回归测试使用接收方本地的原生驱动。[发行说明](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.4)
 - 参照 Linux i915 的双像素时钟要求，修正 Display 13 watermark 的时钟单位换算，保留带宽、时序与实际读回保护，以适配内屏 120Hz 与外屏 144Hz。
 - `-wex-video-progressive-fix` 路径继续作为实验选项。R2 通过 228 项 CPU/mock 回归测试，R3 通过 229 项。
 

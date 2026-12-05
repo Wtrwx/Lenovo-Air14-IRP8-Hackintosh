@@ -22,7 +22,7 @@ resources=re.search(r'const bool resourcesReady=.*?;',source,re.S)
 # true just because its name appeared in the aggregate. These flags model the
 # other installers; their producers are outside this resource/probe test.
 prerequisites = """adlnObserved auxAlignOK blitCopyReady blitInitOK ccsPSReady ccsReady
-completionCacheOK contextCacheOK copyOK cpsOK dmaWriteOK ffModeOK flushOK
+completionCacheAdmitted contextCacheOK copyOK cpsOK dmaWriteOK ffModeOK flushOK
 ggttOK gucOK hangOK heapDepthReady hizReady hostOK iosCCSOK observed ok pushWaitReady recoveryOK scratchOK
 semaphoreTLBOK skuReady surfaceABIReady tglMMIOUCReady tlbPreparserOK urbReady""".split()
 code=r'''

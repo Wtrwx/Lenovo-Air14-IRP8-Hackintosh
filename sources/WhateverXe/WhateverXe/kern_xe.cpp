@@ -12744,7 +12744,14 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			// notification selection, packet lengths and the preceding CS stall.
 			const bool tahoeTrialScope=!adlnDetected && checkKernelArgument("-disablegfxfirmware") &&
 				(XELP::kernelOS(version)==XELP::OS::Tahoe);
-			const bool completionCacheRequested=tahoeTrialScope && !(tglTahoeDisabledTrials&1);
+			// Two Air14 pre-reset captures stopped at the outer stamp write.
+			// Keep the separate notification emitter on its native path.
+			const bool air14StampCacheRequested=adlnDetected &&
+				xeProfile.identity==0xA7A08086 && xeProfile.revision==4 && !xeProfile.overridden() &&
+				XELP::kernelOS(version)==XELP::OS::Tahoe && checkKernelArgument("-disablegfxfirmware") &&
+				checkKernelArgument("-wex-air14-rcs-stamp");
+			const bool completionCacheRequested=air14StampCacheRequested ||
+				(tahoeTrialScope && !(tglTahoeDisabledTrials&1));
 			const bool contextCacheRequested=tahoeTrialScope && !(tglTahoeDisabledTrials&2);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLTahoeDisabledTrials",tglTahoeDisabledTrials,32);
 			// Preserve native submission; use its one-shot force-restore flag only
@@ -12771,6 +12778,7 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 				IORegistryEntry::getRegistryRoot()->setProperty("TGLSameTailLive",live);live->release();
 			}
 			bool completionCacheOK=!completionCacheRequested;
+			bool air14StampCacheSafe=true;
 			if(completionCacheRequested) {
 				const uint32_t completionCacheSites[] {0x84EA4,0x84F95};
 				const uint8_t completionCacheFind[][10] {
@@ -12779,21 +12787,27 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 				const uint8_t completionCacheReplace[][10] {
 					{0x48,0xB8,0x04,0x02,0x00,0x7A,0x94,0x44,0x10,0x21},
 					{0x48,0xB8,0x04,0x02,0x00,0x7A,0x14,0x05,0x00,0x21}};
+				const size_t sites=air14StampCacheRequested ? 1 : arrsize(completionCacheSites);
 				completionCacheOK=hostOK && flushOK && size>0x84FD5 &&
 					patcher.solveSymbol<mach_vm_address_t>(index,"__ZN24IGHardwareRingBufferMain18commitStampCommandEjb",address,size)==address+0x84DC8;
-				for(size_t n=0;completionCacheOK && n<arrsize(completionCacheSites);++n)
+				for(size_t n=0;completionCacheOK && n<sites;++n)
 					completionCacheOK=!memcmp(reinterpret_cast<void *>(address+completionCacheSites[n]),completionCacheFind[n],sizeof(completionCacheFind[n]));
 				patcher.clearError();
-				for(size_t n=0;completionCacheOK && n<arrsize(completionCacheSites);++n) {
+				for(size_t n=0;completionCacheOK && n<sites;++n) {
 					auto site=reinterpret_cast<uint8_t *>(address+completionCacheSites[n]);
 					KernelPatcher::LookupPatch patch {currentGraphics,completionCacheFind[n],completionCacheReplace[n],sizeof(completionCacheFind[n]),1};
 					patcher.applyLookupPatch(&patch,site,sizeof(completionCacheFind[n])+1);
 					completionCacheOK=patcher.getError()==KernelPatcher::Error::NoError && !memcmp(site,completionCacheReplace[n],sizeof(completionCacheReplace[n]));
+					if(air14StampCacheRequested && !completionCacheOK)
+						air14StampCacheSafe=!memcmp(site,completionCacheFind[n],sizeof(completionCacheFind[n]));
 				}
 				patcher.clearError();
 			}
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLCompletionConstAlternativeRequested",completionCacheRequested);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLCompletionConstAlternativeReady",completionCacheRequested && completionCacheOK);
+			// A declined optional trial may run the original emitter. A partial
+			// write must not reach the native startup or submission paths.
+			const bool completionCacheAdmitted=completionCacheOK || (air14StampCacheRequested && air14StampCacheSafe);
 			const char *cpsRestore="__ZN17IGHardwareContext20restoreFromSafeImageEv";
 			const uint8_t cpsRestoreHead[] {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x50};
 			const uint8_t cpsRestoreCall[] {0x4c,0x89,0xef,0xe8,0x61,0x2,0x0,0x0};
@@ -13073,7 +13087,7 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			// accelerator rejected before either native lifecycle callback.
 			const bool resourcesReady=(!tglGT2Detected || tglGT2Ready) &&
 				(!display12SmallGTDetected || display12SmallGTReady);
-			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheOK && contextCacheOK;
+			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheAdmitted && contextCacheOK;
 			// r201: resource/copy diagnostics are absent, not admission requirements.
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLResourceDiagnosticsRemoved",true);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLAcceleratorAdmissionReady", tglAcceleratorReady);

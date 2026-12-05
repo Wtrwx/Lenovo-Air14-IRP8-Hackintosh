@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3-air14-rcs-preview
+
+- Offer an opt-in RCS completion cache-flush alternative for Air14 `8086:A7A0` revision `04` on the qualified Tahoe accelerator. Preserve the native completion address, stamp, and separate notification packet.
+
 ## 0.8.3-air14-r2
 
 - Preserve direct HDMI reconnect on the Air14 when Tahoe repeats a completed display power release.
