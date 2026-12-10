@@ -64,6 +64,13 @@ counters and retained ownership continue to fail. The optional
 `display13_hdmi_power_native` mode validates the actual donor branch and its
 return path. The IRQ scheduler and HDMI signaling remain live-test boundaries.
 
+`display13_hdmi_wake` exercises the port DDC and modeset SCDC paths when
+`prepareToEnterWake` rereads only EDID block 1 before calling `hwSetMode`.
+It verifies that the advertised HDMI Forum capability reaches the 583.61 MHz
+TMDS negotiation, including a failed refresh, a retry and a changed EDID base
+during an extension read. The native DDC transport and sink registers are
+modeled; the display IRQ and physical link require hardware verification.
+
 `dsi_lifecycle_dispatch` exercises the pre-disable HDMI cursor stop after
 strict framebuffer association fails. `tgl_fb_binding` independently checks
 the published path and native logical-buffer case. `display13_fb_irq` verifies

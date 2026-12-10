@@ -8,7 +8,7 @@
 
 GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含此前的 HDMI 重连和 AirPods A2DP 修正。短测未复现 GPU 复位，长时间稳定性仍待验证。[下载 GPU 预览 EFI](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05-gpu-preview.4/Air14-IRP8-Tahoe-25G332-EFI-GPU-RCS.zip) · [发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.4)
 
-12 月 10 日的合并预览包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 Air14 的 `IntelSSTDMIC 1.0.6` 移植。本机报告接入 HDMI 外屏后睡眠卡死，问题正在定位。[下载与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.1) · [试装步骤](docs/efi-release.md#上游更新试装)
+12 月 10 日的合并预览第 2 版加入 HDMI 唤醒修复。Air14 本机用内屏 120 Hz 和 HDMI 外屏 144 Hz 通过两次短时唤醒。预览包包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 Air14 的 `IntelSSTDMIC 1.0.6` 移植。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.10-driver-preview.2/Air14-IRP8-Tahoe-25G332-EFI-HDMI-Wake.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [试装步骤](docs/efi-release.md#上游更新试装)
 
 ## 硬件与验证范围
 

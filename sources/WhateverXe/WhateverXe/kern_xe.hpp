@@ -45,6 +45,7 @@
 class IOPCIDevice;
 class IOInterruptEventSource;
 namespace Display13Clock { struct Readout; }
+namespace Display13HDMI { struct Caps; }
 namespace Display13WM { struct Latch; }
 namespace XELP { namespace DSI { struct Profile; } }
 
@@ -416,6 +417,7 @@ private:
     static uint32_t wrapAlderLakeNConnectionAttr(IOService *fb,int connection,uint32_t attribute,unsigned long *value);
     static uint32_t wrapDisplay13FBDDC(IOService *fb,int connection,uint32_t block,uint32_t segment,uint32_t type,uint8_t *data,uint64_t *length);
     static uint32_t wrapAlderLakeNPortDDC(OSObject *port,uint32_t block,uint8_t *data,bool force);
+    static bool readDisplay13HDMICaps(OSObject *port,uint32_t ddi,Display13HDMI::Caps &caps,uint64_t &generation);
     mach_vm_address_t orgDisplay13HDMIOnline {};
     static uint32_t wrapDisplay13HDMIOnline(IOService *fb,OSObject *path,uint8_t *online,uint8_t *changed);
     static void configureDisplay13HDMIGCP(void *controller,void *fb,void *path);

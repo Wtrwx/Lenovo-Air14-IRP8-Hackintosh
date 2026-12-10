@@ -40,8 +40,8 @@ python3 prepare_efi_extras.py EFI --audio
 
 ## 上游更新试装
 
-合并预览以 12 月 5 日 GPU 预览第 4 版为底版，包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 `IntelSSTDMIC 1.0.6-air14-imic`。[合并预览下载](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.1) · [无线版本说明](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3)
+合并预览第 2 版重新构建了 `A14VD.kext`，加入 HDMI 唤醒修复。包内包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 `IntelSSTDMIC 1.0.6-air14-imic`，图形配套使用 `WhateverXe Graphics v0.4.6`。[合并预览下载与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [上次合并预览](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.1)
 
 填写本机标识后，执行 `python3 prepare_efi_extras.py EFI` 启用 Air14 的 USB 端口映射。需要内置麦克风时，再执行 `python3 prepare_efi_extras.py EFI --audio` 安装 SimpleHDA `1.0.0` 并启用新版麦克风驱动。用 OpenCore 1.0.8 的 `ocvalidate` 校验最终配置后，从固件启动菜单选择试装入口。
 
-实机报告接入 HDMI 外屏后睡眠卡死。[已知问题](known-issues.md#外接显示与睡眠)
+本机修复版在 HDMI 外屏 144 Hz、内屏 120 Hz 下通过两次短时唤醒。发布包从公开源码构建，经过回归测试和 OpenCore 配置校验。长睡眠和 DarkWake 仍待实机验证。[已知问题](known-issues.md#外接显示与睡眠)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3-air14-hdmi-wake
+
+- Restore HDMI sink capabilities before modesetting on Air14 when Tahoe rereads only the base EDID during wake.
+- Require shared display power restoration before the framebuffer transitions from Sleep to Doze.
+
 ## 0.8.3-air14-rcs-preview
 
 - Offer an opt-in RCS completion cache-flush alternative for Air14 `8086:A7A0` revision `04` on the qualified Tahoe accelerator. Preserve the native completion address, stamp, and separate notification packet.

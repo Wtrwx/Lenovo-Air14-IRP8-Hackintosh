@@ -25,6 +25,8 @@ GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpchec
 
 合并预览使用同一发行版的 Tahoe `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`，并包含蓝牙固件空闲挂起和麦克风恢复更新。[无线版本](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3) · [蓝牙版本](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4) · [Air14 音频补丁](../sources/IntelSSTDMIC)
 
+合并预览第 2 版的 `A14VD.kext` 从该标签的 WhateverXe 源码构建。驱动在 HDMI 模式设置前补读缺失的 EDID 扩展块，并在从 Sleep 转为 Doze 前检查共享显示电源恢复。[发布记录](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [驱动源码](../sources/WhateverXe)
+
 `sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 
 `tools/` 中新增的可复现用户态工具按仓库 BSD-3-Clause 许可提供：

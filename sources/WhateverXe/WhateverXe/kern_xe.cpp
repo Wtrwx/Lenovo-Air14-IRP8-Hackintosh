@@ -8726,8 +8726,34 @@ uint32_t XE::wrapDisplay13FBDDC(IOService *fb,int connection,uint32_t block,uint
     const auto result=FunctionCast(wrapDisplay13FBDDC,callbackXE->orgDisplay13FBDDC)(fb,connection,block,segment,type,data,length);
     r[5]=result;r[6]=length ? *length : 0;adlnFrontendSnapshot(fb,r);adlnPublishFrontend("DDC","Last",r);return result;
 }
-struct Display13HDMICache {void *port {};Display13HDMI::Caps caps;uint64_t generation {};Display13HDMI::EDIDCache edid;};
+struct Display13HDMICache {
+    void *port {};
+    Display13HDMI::Caps caps;
+    uint64_t generation {},baseGeneration {};
+    Display13HDMI::EDIDCache edid;
+};
 static Display13HDMICache display13HDMICache[7]; // protected by tglAUXLock
+bool XE::readDisplay13HDMICaps(OSObject *port,uint32_t ddi,Display13HDMI::Caps &caps,uint64_t &generation) {
+    auto &cache=display13HDMICache[ddi];
+    IOSimpleLockLock(tglAUXLock);
+    generation=cache.generation;
+    for(unsigned block=2;cache.port==port && block<=Display13HDMI::EDIDCache::Extensions+1;++block) {
+        if(!cache.edid.missing(block))continue;
+        IOSimpleLockUnlock(tglAUXLock);
+        uint8_t data[128];
+        const auto status=wrapAlderLakeNPortDDC(port,block,data,false);
+        IOSimpleLockLock(tglAUXLock);
+        ++generation;
+        if(status || cache.port!=port || cache.generation!=generation || cache.edid.missing(block)) {
+            IOSimpleLockUnlock(tglAUXLock);
+            return false;
+        }
+    }
+    const bool same=cache.port==port;
+    if(same)caps=cache.caps;
+    IOSimpleLockUnlock(tglAUXLock);
+    return same;
+}
 bool XE::display13HDMISCDCOwned(void *controller,void *framebuffer,void *object) {
     auto s=callbackXE;auto fb=static_cast<IOService *>(framebuffer);auto path=static_cast<OSObject *>(object);
     if(!s->display13FramebufferRequested || !s->display13BootReady || !s->display13HDMII2CRequest ||
@@ -8769,11 +8795,10 @@ bool XE::prepareDisplay13HDMISCDC(void *controller,void *fb,void *path,const voi
     auto port=Display13FBMemory::field<OSObject *>(path,0x3648);
     auto cfg=Display13FBMemory::field<uint32_t *>(port,0x548);if(cfg[0]>=7)return false;
     Display13HDMI::Caps caps;uint64_t generation=0;
-    IOSimpleLockLock(tglAUXLock);
-    if(display13HDMICache[cfg[0]].port==port) {
-        caps=display13HDMICache[cfg[0]].caps;generation=display13HDMICache[cfg[0]].generation;
-    }
-    IOSimpleLockUnlock(tglAUXLock);
+    // prepareToEnterWake can reread just the base EDID before a native
+    // modeset. That invalidates extension capabilities without running
+    // getOnlineInfo. Refill them before selecting the TMDS ratio/scrambler.
+    if(!readDisplay13HDMICaps(port,cfg[0],caps,generation))return false;
     const auto t=static_cast<const IODetailedTimingInformationV2 *>(timing);
     // The donor only computes a correct TMDS PLL for uncompressed 8-bpc
     // RGB/444. SDR normalization happens before its clock/depth mapping.
@@ -8819,29 +8844,9 @@ uint32_t XE::wrapDisplay13HDMIOnline(IOService *fb,OSObject *path,uint8_t *onlin
     if(!s->display13HDMIPort(port))return result;
     auto cfg=Display13FBMemory::field<uint32_t *>(port,0x548);
     if(cfg[0]>=7)return result;
-    // Native getOnlineInfo reads the first CTA block. Some sinks put the
-    // HDMI Forum VSDB in a later extension. Read only advertised missing
-    // blocks through the same bounded native DDC path before publishing the
-    // timing range. Never hold the cache spinlock across DDC transactions.
-    for(unsigned block=2;block<=Display13HDMI::EDIDCache::Extensions+1;++block) {
-        IOSimpleLockLock(tglAUXLock);
-        const bool missing=display13HDMICache[cfg[0]].port==port &&
-            display13HDMICache[cfg[0]].edid.missing(block);
-        const auto generation=display13HDMICache[cfg[0]].generation;
-        IOSimpleLockUnlock(tglAUXLock);
-        if(!missing)continue;
-        uint8_t data[128];
-        if(wrapAlderLakeNPortDDC(port,block,data,false))break;
-        IOSimpleLockLock(tglAUXLock);
-        const bool same=display13HDMICache[cfg[0]].port==port &&
-            display13HDMICache[cfg[0]].generation==generation+1;
-        IOSimpleLockUnlock(tglAUXLock);
-        if(!same)return result;
-    }
-    Display13HDMI::Caps caps;
-    IOSimpleLockLock(tglAUXLock);
-    if(display13HDMICache[cfg[0]].port==port)caps=display13HDMICache[cfg[0]].caps;
-    IOSimpleLockUnlock(tglAUXLock);
+    // Some sinks advertise the HDMI Forum VSDB in a later extension.
+    Display13HDMI::Caps caps;uint64_t generation=0;
+    if(!readDisplay13HDMICaps(port,cfg[0],caps,generation))return result;
     auto &limit=*reinterpret_cast<uint64_t *>(reinterpret_cast<uint8_t *>(fb)+0x4368);
     const auto before=limit;limit=Display13HDMI::sourceLimitHz(caps,before,s->display13HDMII2CRequest && s->display13FBOutputHooksReady);
     uint64_t record[] {1,cfg[0],caps.valid,caps.hdmi,caps.scdc,caps.maxKHz,before,limit};
@@ -8852,19 +8857,31 @@ uint32_t XE::wrapDisplay13HDMIOnline(IOService *fb,OSObject *path,uint8_t *onlin
 uint32_t XE::wrapAlderLakeNPortDDC(OSObject *port,uint32_t block,uint8_t *data,bool force) {
     auto config=Display13FBMemory::field<uint32_t *>(port,0x548);
     const bool selected=Display13FBTopology::selected(callbackXE->adlnPlatform,config,callbackXE->adlnOutputWiring);
+    auto cached=selected && config[0]<7 && tglAUXLock && callbackXE->display13HDMIPort(port) ?
+        &display13HDMICache[config[0]] : nullptr;
+    uint64_t baseGeneration=0;
+    if(cached) {
+        IOSimpleLockLock(tglAUXLock);
+        baseGeneration=cached->baseGeneration;
+        IOSimpleLockUnlock(tglAUXLock);
+    }
     uint64_t r[8] {1,block,force,0,0,config ? config[0] : 9};
     auto root=IORegistryEntry::getRegistryRoot();if(selected)root->setProperty("N97FBPortDDCEntry",r,sizeof(r));
     const auto result=FunctionCast(wrapAlderLakeNPortDDC,callbackXE->orgAlderLakeNPortDDC)(port,block,data,force);r[3]=result;
     cachePanelDepth(port,block,data,result);
-    if(selected && config[0]<7 && tglAUXLock && callbackXE->display13HDMIPort(port)) {
+    if(cached) {
         IOSimpleLockLock(tglAUXLock);
-        auto &cached=display13HDMICache[config[0]];
-        if(block==1 || result || cached.port!=port) {
-            ++cached.generation;cached.port=result ? nullptr : port;cached.caps={};cached.edid.reset();
-        }
-        if(cached.port==port && cached.edid.observe(block,data,!result)) {
-            if(block!=1)++cached.generation;
-            cached.caps=cached.edid.caps();
+        // An extension read started before a base reread or disconnect
+        // must not publish capabilities into the newly selected sink.
+        if(cached->baseGeneration==baseGeneration) {
+            if(block==1 || result || cached->port!=port) {
+                ++cached->generation;++cached->baseGeneration;
+                cached->port=result ? nullptr : port;cached->caps={};cached->edid.reset();
+            }
+            if(cached->port==port && cached->edid.observe(block,data,!result)) {
+                if(block!=1)++cached->generation;
+                cached->caps=cached->edid.caps();
+            }
         }
         IOSimpleLockUnlock(tglAUXLock);
     }
