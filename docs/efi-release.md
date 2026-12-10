@@ -40,9 +40,8 @@ python3 prepare_efi_extras.py EFI --audio
 
 ## 上游更新试装
 
-以 12 月 5 日 GPU 预览第 4 版为底版。先从独立 EFI 启动 `EFI-Wireless`，检查 Wi‑Fi、双向隔空投送、AirPods 和合盖后的回连。使用内置蓝牙时，按上文启用 Air14 的 USB 端口映射。[无线版本说明](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3)
+合并预览以 12 月 5 日 GPU 预览第 4 版为底版，包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 `IntelSSTDMIC 1.0.6-air14-imic`。[合并预览下载](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.1) · [无线版本说明](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3)
 
-- `EFI-Wireless-DMIC` 额外提供 `IntelSSTDMIC 1.0.6-air14-imic`。执行 `python3 prepare_efi_extras.py EFI --audio` 后，检查冷启动、异常重启和长睡眠后的内置麦克风及耳麦录音。
-- `EFI-Wireless-BT-Idle` 使用 `IntelBluetoothFirmware 2.5.4`。在无线试装通过后，和 `EFI-Wireless` 对比蓝牙空闲时的功耗与长睡眠回连。[蓝牙发行说明](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4)
+填写本机标识后，执行 `python3 prepare_efi_extras.py EFI` 启用 Air14 的 USB 端口映射。需要内置麦克风时，再执行 `python3 prepare_efi_extras.py EFI --audio` 安装 SimpleHDA `1.0.0` 并启用新版麦克风驱动。用 OpenCore 1.0.8 的 `ocvalidate` 校验最终配置后，从固件启动菜单选择试装入口。
 
-试装包使用空白设备标识。按上文填写本机标识、校验准备后的配置并从固件启动菜单选择试装入口。
+实机报告接入 HDMI 外屏后睡眠卡死。[已知问题](known-issues.md#外接显示与睡眠)

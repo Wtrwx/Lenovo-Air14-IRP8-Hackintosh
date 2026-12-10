@@ -11,6 +11,7 @@
 ## 外接显示与睡眠
 
 - **机身 HDMI 输出与 HiDPI（日常已通，长期场景待续测）**：使用 `-wex-edp-hdmi-only` 结合显示模式精简（零碰撞 15 项 `scale-resolutions`）后，外屏 `3840×2160`（UI `1920×1080 HiDPI @ 144Hz`）与内屏 `2880×1800`（UI `1440×900 HiDPI @ 120Hz`）可同屏稳定使用，且系统设置“显示器”已秒开无卡死。
+- **HDMI 外屏接入后睡眠卡死**。Air14 实机报告机身 HDMI 接外屏时睡眠会卡死，入睡与唤醒阶段正在定位。
 - **长睡眠与 S0ix（仍待分段验收）**：`WhateverXe 0.8.3-air14` 已集成 `restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT` 及本机退场/热插拔保护；日常合盖/开盖与常规重启用例可工作，但“仅内屏 / 接 HDMI × 锁屏 / 桌面 × AC / 电池”全矩阵多轮电源键短按、整晚合盖功耗（Deep Idle/S0ix）及 DarkWake 仍需继续实机采集验收。
 - **USB-C DP Alt Mode / 雷电**：普通 USB 扩展坞设备可枚举，USB-C 视频输出与 Thunderbolt NHI 热插拔尚未解决。
 

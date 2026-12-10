@@ -23,7 +23,7 @@
 
 GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpcheck`，处理部分 Intel 控制器在 AirPods 快速重连时的时钟检查失败。BrcmPatchRAM 的合并提交和该分支中的 `BlueToolFixup.cpp` 字节一致。[预览二进制来源](https://github.com/hexxyan/BlueToolFixup-FixA2DP/tree/d8bd62a781d04f5593d03258f4092ec9403e7805) · [官方合并提交](https://github.com/acidanthera/BrcmPatchRAM/commit/9fa6e54d8528b141354735f7ca2381c3e0aa2a9c)
 
-无线试装使用同一发行版的 Tahoe `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`。蓝牙固件空闲挂起和麦克风恢复各有独立候选。[无线版本](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3) · [蓝牙版本](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4) · [Air14 音频补丁](../sources/IntelSSTDMIC)
+合并预览使用同一发行版的 Tahoe `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`，并包含蓝牙固件空闲挂起和麦克风恢复更新。[无线版本](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3) · [蓝牙版本](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4) · [Air14 音频补丁](../sources/IntelSSTDMIC)
 
 `sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 
