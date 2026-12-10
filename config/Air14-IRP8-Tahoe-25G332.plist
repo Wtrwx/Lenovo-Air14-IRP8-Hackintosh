@@ -811,7 +811,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>BTLEAdvFixup-0.9.8-Tahoe.kext</string>
+				<string>BTLEAdvFixup-0.9.12-Tahoe.kext</string>
 				<key>Comment</key>
 				<string>Air14 AirDrop Tahoe</string>
 				<key>Enabled</key>
@@ -829,7 +829,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>ForbiddenItlwm-0.7.0-alpha.4-Tahoe.kext</string>
+				<string>ForbiddenItlwm-0.7.0-beta.3-Tahoe.kext</string>
 				<key>Comment</key>
 				<string>Air14 AirDrop Tahoe</string>
 				<key>Enabled</key>

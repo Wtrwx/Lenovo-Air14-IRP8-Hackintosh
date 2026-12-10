@@ -53,7 +53,7 @@ python3 tools/run_verify_vt_h264.py --tool ./build/verify_vt_h264 --out ./build/
 
 ## 隔空投送与蓝牙
 
-当前发布使用 `ForbiddenItlwm 0.7.0-alpha.4` 的 Tahoe 版。按 `Lilu → IntelBluetoothFirmware → BlueToolFixup → BTLEAdvFixup → ForbiddenItlwm` 加载，启动参数含 `-btleadv`。使用本机自己的 `PlatformInfo → Generic`，并开启 `PlatformInfo → UpdateNVRAM`。合并配置时停用 `AirportItlwm`、`itlwm`、`IntelBTPatcher` 和 `IntelBTUnified`。[上游安装说明](https://github.com/retropineaple/ForbiddenItlwm/blob/v0.7.0-alpha.4/docs/INSTALL.md)
+仓库的试装配置使用 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`。在 12 月 5 日的发行包上使用其随附配置。按 `Lilu → IntelBluetoothFirmware → BlueToolFixup → BTLEAdvFixup → ForbiddenItlwm` 加载，启动参数含 `-btleadv`。填写本机的 `PlatformInfo → Generic`，并开启 `PlatformInfo → UpdateNVRAM`。合并配置时停用 `AirportItlwm`、`itlwm`、`IntelBTPatcher` 和 `IntelBTUnified`。[上游安装说明](https://github.com/retropineaple/ForbiddenItlwm/blob/v0.7.0-beta.3/docs/INSTALL.md) · [试装步骤](efi-release.md#上游更新试装)
 
 ### 旧版蓝牙回退（IntelBTUnified）
 

@@ -1,10 +1,101 @@
+diff --git a/kext/IntelSSTDMIC/HookManager.cpp b/kext/IntelSSTDMIC/HookManager.cpp
+index 28c55d9..bdc5957 100644
 --- a/kext/IntelSSTDMIC/HookManager.cpp
 +++ b/kext/IntelSSTDMIC/HookManager.cpp
-@@ -4,86 +4,77 @@
+@@ -1,287 +1,82 @@
+ #include "HookManager.hpp"
+ #include "DspAudioEngineManager.hpp"
+-#include "IntelSSTDMIC.hpp"
+ #include <Headers/kern_patcher.hpp>
  #include <IOKit/IOLib.h>
  #include <IOKit/audio/IOAudioStream.h>
+-#include <mach-o/loader.h>
+-#include <mach-o/nlist.h>
+-#include <mach/kmod.h>
+-NativeHdaOps HookManager::ops {};
+-HookManager::Status HookManager::routeStatus {};
+-DspAudioEngineManager *HookManager::currentManager = nullptr;
  
-+namespace {
+ namespace {
+-constexpr const char *kConvertInputSymbol =
+-    "__ZN14AppleHDAEngine19convertInputSamplesEPKvPvjjPK20_IOAudioStreamFormatP13IOAudioStream";
+-constexpr const char *kInitHardwareSymbol =
+-    "__ZN19AppleHDAEngineInput12initHardwareEP9IOService";
+-constexpr const char *kStopHardwareSymbol =
+-    "__ZN19AppleHDAEngineInput12stopHardwareEP9IOService";
+-constexpr const char *kPerformStartSymbol =
+-    "__ZN14AppleHDAEngine23performAudioEngineStartEv";
+-constexpr const char *kPerformStopSymbol =
+-    "__ZN19AppleHDAEngineInput22performAudioEngineStopEv";
+-constexpr const char *kFormatChangeSymbol =
+-    "__ZN19AppleHDAEngineInput19performFormatChangeEP13IOAudioStreamPK20_IOAudioStreamFormatPK18_IOAudioSampleRate";
+-
+-// Find the real loaded AppleHDA kmod by walking the kernel's kmod list. Unlike the
+-// onKextLoad callback's address/size, kmod_info_t->address is the actual linked __TEXT
+-// base even on kernel-collection boots and with SimpleHDA's in-memory load.
+-//
+-// The kernel global `kmod` is NOT exported as a linkable symbol to kexts (and modern
+-// MacKernelSDK's mach/kmod.h does not declare it). Lilu itself resolves it at runtime via
+-// solveSymbol(KernelID, "_kmod"), which yields a kmod_info_t ** (pointer to the list head).
+-// We do exactly the same here to avoid an undefined `kmod` identifier / linker error.
+-static mach_vm_address_t findAppleHDAKmod(KernelPatcher &patcher, size_t &outSize) {
+-    outSize = 0;
+-    patcher.clearError();
+-    auto *kmodHead = reinterpret_cast<kmod_info_t **>(
+-        patcher.solveSymbol(KernelPatcher::KernelID, "_kmod"));
+-    patcher.clearError();
+-    if (!kmodHead) return 0;
+-
+-    // Sanity: the list head pointer must itself be a readable kernel address range;
+-    // guard against a bogus solve result before dereferencing.
+-    for (kmod_info_t *ki = *kmodHead; ki; ki = ki->next) {
+-        if (!ki->name) continue;
+-        // kc boots may report either the bundle id or a short name; accept both.
+-        // KMOD_MAX_NAME bounds the name buffer in kmod_info_t.
+-        if (strncmp(ki->name, "com.apple.driver.AppleHDA", KMOD_MAX_NAME) == 0 ||
+-            strncmp(ki->name, "AppleHDA", KMOD_MAX_NAME) == 0) {
+-            outSize = ki->size;
+-            // ki->address is vm_address_t (an integer type); int->int needs static_cast.
+-            return static_cast<mach_vm_address_t>(ki->address);
+-        }
+-    }
+-    return 0;
+-}
+-
+-// Resolve a symbol from an in-memory Mach-O (Mach-O 64 little-endian) image by parsing
+-// LC_SYMTAB directly. This is the AppleALC-style escape hatch for kernel-collection boots
+-// where Lilu's kinfo-based solveSymbol() returns NoSymbolFound.
+-//
+-// `base` is the __TEXT load address (vmaddr 0). The symbol's n_value is an offset from
+-// the image base for those nlist entries defined in a segment (N_SECT).
+-static mach_vm_address_t machoSolveSymbol(mach_vm_address_t base, size_t imageSize,
+-                                          const char *symbol) {
+-    if (!base || imageSize < sizeof(mach_header_64)) return 0;
+-    auto *mh = reinterpret_cast<const mach_header_64 *>(base);
+-    if (mh->magic != MH_MAGIC_64) return 0;
+-
+-    uint32_t symoff = 0, nsyms = 0, stroff = 0, strsize = 0;
+-    uint64_t textVmaddr = 0;
+-    auto *cmd = reinterpret_cast<const load_command *>(base + sizeof(mach_header_64));
+-    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+-        if (cmd->cmdsize < sizeof(load_command)) return 0;
+-        if (cmd->cmd == LC_SEGMENT_64) {
+-            auto *seg = reinterpret_cast<const segment_command_64 *>(cmd);
+-            if (seg->segname[0] == '_' && strncmp(seg->segname, "__TEXT", 6) == 0)
+-                textVmaddr = seg->vmaddr;
+-        } else if (cmd->cmd == LC_SYMTAB && symoff == 0) {
+-            auto *sym = reinterpret_cast<const symtab_command *>(cmd);
+-            symoff = sym->symoff;
+-            nsyms  = sym->nsyms;
+-            stroff = sym->stroff;
+-            strsize = sym->strsize;
+-        }
+-        cmd = reinterpret_cast<const load_command *>(reinterpret_cast<const uint8_t *>(cmd) + cmd->cmdsize);
+-    }
+-    if (!symoff || !nsyms || !strsize) return 0;
+-    // Guard against absurd offsets from a wrong image.
+-    if ((size_t)stroff + strsize > imageSize ||
+-        (size_t)symoff + (size_t)nsyms * sizeof(nlist_64) > imageSize) return 0;
 +enum Target { ConvertInput, InitHardware, PerformStart, PerformStop, StopHardware, FormatChange, TargetCount };
 +
 +// Require the resolved function and the bytes Lilu may copy to lie within the image.
@@ -18,26 +109,31 @@
 +    "__ZN19AppleHDAEngineInput19performFormatChangeEP13IOAudioStreamPK20_IOAudioStreamFormatPK18_IOAudioSampleRate",
 +};
 +} // namespace
-+
- NativeHdaOps HookManager::ops {};
- HookManager::Status HookManager::routeStatus {};
- DspAudioEngineManager *HookManager::currentManager = nullptr;
  
--namespace {
--constexpr const char *kConvertInputSymbol =
--    "__ZN14AppleHDAEngine19convertInputSamplesEPKvPvjjPK20_IOAudioStreamFormatP13IOAudioStream";
--constexpr const char *kInitHardwareSymbol =
--    "__ZN19AppleHDAEngineInput12initHardwareEP9IOService";
--constexpr const char *kStopHardwareSymbol =
--    "__ZN19AppleHDAEngineInput12stopHardwareEP9IOService";
--constexpr const char *kPerformStartSymbol =
--    "__ZN14AppleHDAEngine23performAudioEngineStartEv";
--constexpr const char *kPerformStopSymbol =
--    "__ZN19AppleHDAEngineInput22performAudioEngineStopEv";
--constexpr const char *kFormatChangeSymbol =
--    "__ZN19AppleHDAEngineInput19performFormatChangeEP13IOAudioStreamPK20_IOAudioStreamFormatPK18_IOAudioSampleRate";
+-    auto *nl = reinterpret_cast<const nlist_64 *>(base + symoff);
+-    const char *strtab = reinterpret_cast<const char *>(base + stroff);
+-    for (uint32_t i = 0; i < nsyms; ++i) {
+-        if ((nl[i].n_type & N_TYPE) != N_SECT || nl[i].n_sect == NO_SECT) continue;
+-        uint32_t strx = nl[i].n_un.n_strx;
+-        if (strx >= strsize) continue;
+-        // Both the nlist name and kConvertInputSymbol are Mach-O-level names (leading
+-        // "__Z"). Accept an optional single leading underscore difference for robustness.
+-        const char *name = strtab + strx;
+-        if (strcmp(name, symbol) == 0 ||
+-            (name[0] == '_' && strcmp(name + 1, symbol) == 0)) {
+-            // n_value is an offset from the image's __TEXT vmaddr; base is that segment's
+-            // load address, so convert relative to it. Guard against an inverted value.
+-            if (nl[i].n_value < textVmaddr) continue;
+-            return base + (nl[i].n_value - textVmaddr);
+-        }
+-    }
+-    return 0;
 -}
--
+-}
++NativeHdaOps HookManager::ops {};
++HookManager::Status HookManager::routeStatus {};
++DspAudioEngineManager *HookManager::currentManager = nullptr;
+ 
  bool HookManager::install(KernelPatcher &patcher, size_t kextId,
                            mach_vm_address_t address, size_t size) {
 +    if (routeStatus.routeOk == 1) return true;
@@ -91,7 +187,23 @@
      }
 -
 -    if (!convertOk) {
+-        // kernel-collection / SimpleHDA fallback: the callback's id/address/size cannot be
+-        // used to solve symbols. Locate the real AppleHDA kmod and route by absolute address.
+-        size_t kmodSize = 0;
+-        mach_vm_address_t kmodBase = findAppleHDAKmod(patcher, kmodSize);
+-        routeStatus.kmodFound = kmodBase ? 1 : 0;
+-        routeStatus.kmodAddr = kmodBase;
+-        routeStatus.kmodSize = (uint32_t)kmodSize;
+-        IOLog("IntelSSTDMIC: symbol route failed; kmod fallback base=0x%llx size=0x%lx\n",
+-              (uint64_t)kmodBase, kmodSize);
+-        if (kmodBase && kmodSize && installByAddress(patcher, kmodBase, kmodSize)) {
+-            IOLog("IntelSSTDMIC: kmod/Mach-O fallback hook installed\n");
+-            return true;
+-        }
+-        routeStatus.machoSolveError = (uint32_t)patcher.getError();
+-        patcher.clearError();
 -        if (currentManager) currentManager->setNativeOps(&ops);
+-        if (IntelSSTDMIC *host = IntelSSTDMIC::instance()) host->stateChanged();
 +    routeStatus.solveOk = haveSymbols;
 +    if (!haveSymbols) {
 +        routeStatus.routeOk = 2;
@@ -106,32 +218,114 @@
 -        if (ok) routeStatus.routeEngine |= bit;
 -        IOLog("IntelSSTDMIC: Lilu hook %s %s (err %u)\n", symbol,
 -              ok ? "installed" : "FAILED", routeStatus.convertError);
-+    routeStatus.source = 1;
-+
-+    auto route = [&](Target target, auto hook, auto &original) {
-+        KernelPatcher::RouteRequest request(nullptr, hook, original);
-+        request.from = positions[target];
-+        const bool ok = patcher.routeMultiple(kextId, &request, 1);
-+        if (!ok) IOLog("IntelSSTDMIC: failed to route %s\n", Symbols[target]);
-+        patcher.clearError();
-+        return ok;
-     };
-+    if (!route(ConvertInput, convertInputHook, ops.convertInputSamples)) {
-+        routeStatus.routeOk = 2;
-+        routeStatus.convertError = 1;
-+        return false;
-+    }
-+    routeStatus.routeOk = 1;
- 
+-    };
+-
 -    routeLifecycle(kInitHardwareSymbol, initHardwareHook, ops.initHardware, 1u << 0);
 -    routeLifecycle(kPerformStartSymbol, performStartHook, ops.performAudioEngineStart, 1u << 1);
 -    routeLifecycle(kPerformStopSymbol, performStopHook, ops.performAudioEngineStop, 1u << 2);
 -    routeLifecycle(kStopHardwareSymbol, stopHardwareHook, ops.stopHardware, 1u << 3);
 -    routeLifecycle(kFormatChangeSymbol, formatChangeHook, ops.performFormatChange, 1u << 4);
+-
+-    if (currentManager) currentManager->setNativeOps(&ops);
+-
+-    // Lilu delivers the AppleHDA load asynchronously after start(), so the ioreg snapshot taken by
+-    // start() still reports routeOk=0. Refresh it now that the real routing result is known,
+-    // otherwise the diagnostics keep claiming the hooks never installed.
+-    if (IntelSSTDMIC *host = IntelSSTDMIC::instance()) host->stateChanged();
+-    return true;
+-}
+-
+-// Convert a raw address to a function pointer of the requested type without running
+-// afoul of strict aliasing / reinterpret_cast rules on function pointers.
+-template <typename Fn>
+-static Fn addrToFn(mach_vm_address_t a) {
+-    union { mach_vm_address_t addr; Fn fn; } u;
+-    u.addr = a;
+-    return u.fn;
+-}
+-
+-bool HookManager::installByAddress(KernelPatcher &patcher,
+-                                   mach_vm_address_t base, size_t size) {
+-    // Resolve convertInputSamples from the in-memory Mach-O symbol table.
+-    mach_vm_address_t convertAddr = machoSolveSymbol(base, size, kConvertInputSymbol);
+-    routeStatus.machoSolveOk = convertAddr ? 1 : 0;
+-    routeStatus.machoConvertAddr = convertAddr;
+-    patcher.clearError();
+-    if (!convertAddr) {
+-        IOLog("IntelSSTDMIC: Mach-O solve of convertInputSamples failed\n");
+-        return false;
+-    }
++    routeStatus.source = 1;
+ 
+-    // Helper: solve a symbol by address and route it by absolute address.
+-    // routeFunction(buildWrapper=true) returns a trampoline calling the original function;
+-    // we keep that in NativeHdaOps so the native path can still call AppleHDA.
+-    auto routeByAddr = [&](const char *symbol, mach_vm_address_t hookAddr,
+-                           mach_vm_address_t &outOriginal) -> bool {
+-        mach_vm_address_t fn = machoSolveSymbol(base, size, symbol);
++    auto route = [&](Target target, auto hook, auto &original) {
++        KernelPatcher::RouteRequest request(nullptr, hook, original);
++        request.from = positions[target];
++        const bool ok = patcher.routeMultiple(kextId, &request, 1);
++        if (!ok) IOLog("IntelSSTDMIC: failed to route %s\n", Symbols[target]);
+         patcher.clearError();
+-        if (!fn) {
+-            IOLog("IntelSSTDMIC: Mach-O solve failed for %s\n", symbol);
+-            return false;
+-        }
+-        mach_vm_address_t org = patcher.routeFunction(fn, hookAddr, true);
+-        bool ok = org && patcher.getError() == KernelPatcher::Error::NoError;
+-        patcher.clearError();
+-        if (ok) outOriginal = org;
+-        else IOLog("IntelSSTDMIC: routeFunction failed for %s (err %u)\n",
+-                   symbol, (uint32_t)patcher.getError());
+         return ok;
+     };
+-
+-    mach_vm_address_t orgConvert = 0;
+-    if (!routeByAddr(kConvertInputSymbol,
+-                     reinterpret_cast<mach_vm_address_t>(&HookManager::convertInputHook),
+-                     orgConvert)) {
+-        IOLog("IntelSSTDMIC: routeFunction(convertInputSamples) failed\n");
++    if (!route(ConvertInput, convertInputHook, ops.convertInputSamples)) {
++        routeStatus.routeOk = 2;
++        routeStatus.convertError = 1;
+         return false;
+     }
+-    ops.convertInputSamples = addrToFn<decltype(ops.convertInputSamples)>(orgConvert);
+     routeStatus.routeOk = 1;
+-    routeStatus.fallbackOk = 1;
+-    IOLog("IntelSSTDMIC: convertInputSamples hooked at 0x%llx (org 0x%llx)\n",
+-          (uint64_t)convertAddr, (uint64_t)orgConvert);
+ 
+-    // Lifecycle hooks are non-fatal: even if some symbols are absent the DSP capture path
+-    // still works through convertInputSamples. Track each success in the bitmask.
+-    struct LifeCycle {
+-        const char *symbol;
+-        mach_vm_address_t hook;
+-        mach_vm_address_t *original;
+-        uint32_t bit;
 +    auto routeLifecycle = [&](Target target, auto hook, auto &original, uint32_t bit) {
 +        if (route(target, hook, original)) routeStatus.routeEngine |= bit;
 +        else routeStatus.engineError |= bit;
-+    };
+     };
+-    mach_vm_address_t orgInit = 0, orgStart = 0, orgStop = 0, orgStopHw = 0, orgFmt = 0;
+-    LifeCycle lc[] {
+-        {kInitHardwareSymbol, reinterpret_cast<mach_vm_address_t>(&HookManager::initHardwareHook), &orgInit, 1u << 0},
+-        {kPerformStartSymbol, reinterpret_cast<mach_vm_address_t>(&HookManager::performStartHook), &orgStart, 1u << 1},
+-        {kPerformStopSymbol,  reinterpret_cast<mach_vm_address_t>(&HookManager::performStopHook),  &orgStop, 1u << 2},
+-        {kStopHardwareSymbol, reinterpret_cast<mach_vm_address_t>(&HookManager::stopHardwareHook), &orgStopHw, 1u << 3},
+-        {kFormatChangeSymbol, reinterpret_cast<mach_vm_address_t>(&HookManager::formatChangeHook), &orgFmt, 1u << 4},
+-    };
+-    for (auto &e : lc) {
+-        if (routeStatus.routeEngine & e.bit) continue;
+-        if (routeByAddr(e.symbol, e.hook, *e.original)) routeStatus.routeEngine |= e.bit;
+-    }
+-    ops.initHardware            = addrToFn<decltype(ops.initHardware)>(orgInit);
+-    ops.performAudioEngineStart = addrToFn<decltype(ops.performAudioEngineStart)>(orgStart);
+-    ops.performAudioEngineStop  = addrToFn<decltype(ops.performAudioEngineStop)>(orgStop);
+-    ops.stopHardware            = addrToFn<decltype(ops.stopHardware)>(orgStopHw);
+-    ops.performFormatChange     = addrToFn<decltype(ops.performFormatChange)>(orgFmt);
 +    routeLifecycle(InitHardware, initHardwareHook, ops.initHardware, 1u << 0);
 +    routeLifecycle(PerformStart, performStartHook, ops.performAudioEngineStart, 1u << 1);
 +    routeLifecycle(PerformStop, performStopHook, ops.performAudioEngineStop, 1u << 2);
@@ -141,10 +335,15 @@
 +          routeStatus.source, routeStatus.routeEngine);
  
      if (currentManager) currentManager->setNativeOps(&ops);
+-    if (IntelSSTDMIC *host = IntelSSTDMIC::instance()) host->stateChanged();
      return true;
+ }
+ 
+diff --git a/kext/IntelSSTDMIC/HookManager.hpp b/kext/IntelSSTDMIC/HookManager.hpp
+index 88c8f6a..eb43a3e 100644
 --- a/kext/IntelSSTDMIC/HookManager.hpp
 +++ b/kext/IntelSSTDMIC/HookManager.hpp
-@@ -19,7 +19,7 @@
+@@ -19,26 +19,14 @@ public:
          uint32_t arg {0}, onKextErr {0}, kextCb {0}, routeOk {0};
          uint32_t convertError {0}, engineError {0};
          uint32_t kextId {0}, kextSize {0}, solveOk {0}, solveError {0};
@@ -152,7 +351,28 @@
 +        uint32_t unrelatedCallbacks {0}, source {0};
          // bit0 init, bit1 performStart, bit2 performStop, bit3 stopHardware, bit4 format
          uint32_t routeEngine {0};
+-        // --- kernel-collection / SimpleHDA fallback diagnostics ---
+-        uint32_t kmodFound {0}, kmodSize {0};      // found AppleHDA in kmod list?
+-        uint64_t kmodAddr {0};                     // real AppleHDA TEXT base from kmod_info_t
+-        uint32_t machoSolveOk {0}, machoSolveError {0}; // Mach-O symbol table lookup result
+-        uint64_t machoConvertAddr {0};             // resolved convertInputSamples via Mach-O
+-        uint32_t fallbackOk {0};                   // direct-address hook succeeded
      };
+ 
+     static bool install(KernelPatcher &patcher, size_t kextId,
+                         mach_vm_address_t address, size_t size);
+ 
+-    // Fallback for kernel-collection / SimpleHDA boots where the onKextLoad callback's
+-    // address/size range is not a valid symbol search range: locate the real AppleHDA
+-    // kmod, resolve symbols from its in-memory Mach-O symbol table, and route by address.
+-    static bool installByAddress(KernelPatcher &patcher,
+-                                 mach_vm_address_t base, size_t size);
+-
+     static void setManager(DspAudioEngineManager *m);
+     static DspAudioEngineManager *manager() { return currentManager; }
+     static const NativeHdaOps &nativeOps() { return ops; }
+diff --git a/kext/IntelSSTDMIC/Info.plist b/kext/IntelSSTDMIC/Info.plist
+index fc6930d..a60d021 100644
 --- a/kext/IntelSSTDMIC/Info.plist
 +++ b/kext/IntelSSTDMIC/Info.plist
 @@ -29,7 +29,7 @@
@@ -164,54 +384,75 @@
  			<key>IOProbeScore</key>
  			<integer>100</integer>
  			<key>IOProviderClass</key>
+diff --git a/kext/IntelSSTDMIC/IntelDspAudioEngine.cpp b/kext/IntelSSTDMIC/IntelDspAudioEngine.cpp
+index d4c6181..b27498a 100644
 --- a/kext/IntelSSTDMIC/IntelDspAudioEngine.cpp
 +++ b/kext/IntelSSTDMIC/IntelDspAudioEngine.cpp
-@@ -5,6 +5,7 @@
- #include <IOKit/IOLib.h>
- #include <IOKit/pci/IOPCIDevice.h>
- #include <kern/clock.h>
-+#include <libkern/c++/OSDictionary.h>
- #include <libkern/c++/OSString.h>
- #include <libkern/c++/OSNumber.h>
- #include <stdarg.h>
-@@ -126,8 +127,17 @@
- 
+@@ -115,6 +115,7 @@ bool IntelDspAudioEngine::initialize(const DspEngineContext &ctx) {
+         snprintf(errorText, sizeof(errorText), "BAR0 mapping failed");
+         return false;
+     }
++    usesAir14InputMetadata = ctx.pci->configRead32(kIOPCIConfigVendorID) == 0x51CA8086;
+     log("layout %u (%s): %s, %u mic, source %uch/%uHz, engine %s",
+         cfg->id, cfg->name, platformName(), cfg->micCount, srcChannels, cfg->sourceRate, engineName());
+     return true;
+@@ -170,6 +171,20 @@ bool IntelDspAudioEngine::hasImicEngine() const {
  bool IntelDspAudioEngine::isInternalMicEngine(IOService *self) const {
      if (!self) return false;
--    OSString *desc = OSDynamicCast(OSString, self->getProperty("IOAudioEngineDescription"));
--    return desc && desc->isEqualTo("DevShortNameIMic");
-+    const auto *meta = self->getMetaClass();
-+    const char *className = meta ? meta->getClassName() : nullptr;
-+    if (className && strcmp(className, "AppleHDAEngineInput") == 0) {
-+        // SimpleHDA localizes the engine's display name. AppleHDA's input metadata
-+        // distinguishes the internal microphone engine from the analog jack engine.
-+        auto device = OSDynamicCast(OSDictionary, self->getProperty("IOAudioEngineDeviceDescription"));
-+        auto microphones = device ? OSDynamicCast(OSNumber, device->getObject("num-internal-mics")) : nullptr;
-+        if (microphones) return microphones->unsigned32BitValue() != 0;
+     OSString *desc = OSDynamicCast(OSString, self->getProperty("IOAudioEngineDescription"));
++    if (usesAir14InputMetadata) {
++        // SimpleHDA localizes the input name. AppleHDA's metadata distinguishes the
++        // internal microphone from the analog jack even when either is the only active input.
++        const auto *meta = self->getMetaClass();
++        const char *className = meta ? meta->getClassName() : nullptr;
++        if (className && strcmp(className, "AppleHDAEngineInput") == 0) {
++            const auto *description = OSDynamicCast(OSDictionary,
++                self->getProperty("IOAudioEngineDeviceDescription"));
++            const auto *microphones = description
++                ? OSDynamicCast(OSNumber, description->getObject("num-internal-mics")) : nullptr;
++            if (microphones) return microphones->unsigned32BitValue() != 0;
++        }
++        return desc && desc->isEqualTo("DevShortNameIMic");
 +    }
-+    auto description = OSDynamicCast(OSString, self->getProperty("IOAudioEngineDescription"));
-+    return description && description->isEqualTo("DevShortNameIMic");
- }
- 
- bool IntelDspAudioEngine::isAlive() const {
-@@ -292,9 +302,11 @@
+     if (desc) {
+         if (desc->isEqualTo("DevShortNameIMic")) return true;
+         if (desc->isEqualTo("DevShortNameIn")) return !hasImicEngine() && offersInternalMicSource(self);
+@@ -599,7 +614,8 @@ void IntelDspAudioEngine::handleDeviceEvent(DspDeviceEvent event, IOService *eng
              if (ownsEngine(engine)) refreshGeometry();
              break;
          case DspDeviceEvent::Teardown:
 -            if (ownsEngine(engine)) stopStreaming("engine teardown");
--            powerDownSession("engine teardown");
--            releaseEngineCache();
-+            if (ownsEngine(engine)) {
-+                stopStreaming("engine teardown");
-+                powerDownSession("engine teardown");
-+                releaseEngineCache();
-+            }
++            if (!ownsEngine(engine)) break;
++            stopStreaming("engine teardown");
+             powerDownSession("engine teardown");
+             releaseEngineCache();
              break;
-         case DspDeviceEvent::PowerLost:
-             onPowerLost();
+diff --git a/kext/IntelSSTDMIC/IntelDspAudioEngine.hpp b/kext/IntelSSTDMIC/IntelDspAudioEngine.hpp
+index 3ac4b94..986eeab 100644
+--- a/kext/IntelSSTDMIC/IntelDspAudioEngine.hpp
++++ b/kext/IntelSSTDMIC/IntelDspAudioEngine.hpp
+@@ -127,6 +127,7 @@ protected:
+     IDspHost *host {nullptr};
+     IDspEventSink *events {nullptr};
+     uint32_t gainQ16 {1u << 16};
++    bool usesAir14InputMetadata {false};
+ 
+     // The macOS input slider is AppleHDA's own IOAudioLevelControl, and this engine only swaps the
+     // sample source, so that control's value never reaches the samples by itself. Read it off the
+diff --git a/kext/IntelSSTDMIC/IntelSSTDMIC.cpp b/kext/IntelSSTDMIC/IntelSSTDMIC.cpp
+index 901c0a9..9722195 100644
 --- a/kext/IntelSSTDMIC/IntelSSTDMIC.cpp
 +++ b/kext/IntelSSTDMIC/IntelSSTDMIC.cpp
-@@ -416,16 +416,16 @@
+@@ -78,7 +78,7 @@ void IntelSSTDMIC::detectPlatform(uint16_t device) {
+             platformFamily = PlatformFamily::CometLake; break;
+         case 0xA0C8: case 0x43C8:
+             platformFamily = PlatformFamily::TigerLake; break;
+-        case 0x51C8: case 0x51CC: case 0x51C9: case 0x51CD:
++        case 0x51C8: case 0x51CA: case 0x51CC: case 0x51C9: case 0x51CD:
+             platformFamily = PlatformFamily::AlderLake; break;
+         case 0x34C8:
+             platformFamily = PlatformFamily::CometLake; break;
+@@ -473,23 +473,16 @@ void IntelSSTDMIC::publish() {
      setProperty("HookArg", HookManager::status().arg, 32);
      setProperty("HookOnKextErr", HookManager::status().onKextErr, 32);
      setProperty("HookKextCb", HookManager::status().kextCb, 32);
@@ -227,20 +468,31 @@
      setProperty("HookSolveOk", HookManager::status().solveOk, 32);
      setProperty("HookSolveError", HookManager::status().solveError, 32);
 -    setProperty("HookSolveAddr", HookManager::status().solveAddr, 64);
+-    // kernel-collection / SimpleHDA fallback diagnostics
+-    setProperty("HookKmodFound", HookManager::status().kmodFound, 32);
+-    setProperty("HookKmodAddr", HookManager::status().kmodAddr, 64);
+-    setProperty("HookKmodSize", HookManager::status().kmodSize, 32);
+-    setProperty("HookMachoSolveOk", HookManager::status().machoSolveOk, 32);
+-    setProperty("HookMachoConvertAddr", HookManager::status().machoConvertAddr, 64);
+-    setProperty("HookFallbackOk", HookManager::status().fallbackOk, 32);
  
      if (logRing) if (auto copy = OSArray::withArray(logRing)) { setProperty("Log", copy); copy->release(); }
      if (logLock) IOLockUnlock(logLock);
+diff --git a/kext/IntelSSTDMIC/IntelSSTDMIC.hpp b/kext/IntelSSTDMIC/IntelSSTDMIC.hpp
+index 549d96d..a21989a 100644
 --- a/kext/IntelSSTDMIC/IntelSSTDMIC.hpp
 +++ b/kext/IntelSSTDMIC/IntelSSTDMIC.hpp
-@@ -11,7 +11,7 @@
+@@ -11,7 +11,7 @@ class IOPCIDevice;
  class DspAudioEngineManager;
  class OSArray;
  
--#define kIntelSSTDMICVersion "1.0.3"
-+#define kIntelSSTDMICVersion "1.0.3-air14-imic"
+-#define kIntelSSTDMICVersion "1.0.6"
++#define kIntelSSTDMICVersion "1.0.6-air14-imic"
  
  class IntelSSTDMIC : public IOService, public IDspHost {
      OSDeclareDefaultStructors(IntelSSTDMIC)
+diff --git a/kext/IntelSSTDMIC/LiluGlue.cpp b/kext/IntelSSTDMIC/LiluGlue.cpp
+index 946e377..8e084c3 100644
 --- a/kext/IntelSSTDMIC/LiluGlue.cpp
 +++ b/kext/IntelSSTDMIC/LiluGlue.cpp
 @@ -8,6 +8,7 @@
@@ -251,7 +503,16 @@
  
  static const char *bootargOff[] {
      "-sstdmicoff"
-@@ -30,8 +31,14 @@
+@@ -26,18 +27,20 @@ static const char *appleHDAPaths[] {
+ };
+ 
+ // sys flags: Loaded, Reloadable, Disabled, FSOnly, FSFallback, Reserved.
+-// FSFallback lets Lilu read the on-disk AppleHDA Mach-O when kextcache/kinfo symbol
+-// lookup fails (the usual case on kernel-collection boots).
+ static KernelPatcher::KextInfo appleHDAInfo {
+     "com.apple.driver.AppleHDA", appleHDAPaths, arrsize(appleHDAPaths),
+-    {true, false, false, false, true}, {}, KernelPatcher::KextInfo::Unloaded
++    {true, false, false, false, false}, {}, KernelPatcher::KextInfo::Unloaded
  };
  
  static void appleHDALoaded(void *, KernelPatcher &patcher, size_t id, mach_vm_address_t address, size_t size) {
@@ -261,8 +522,45 @@
 +        return;
 +    }
      HookManager::status().kextCb++;
+-    IOLog("IntelSSTDMIC: onKextLoad id=%lu addr=0x%llx size=0x%lx\n",
+-          id, (uint64_t)address, size);
      HookManager::install(patcher, id, address, size);
 +    if (auto service = IntelSSTDMIC::instance()) service->stateChanged();
  }
  
  static void pluginStart() {
+diff --git a/kext/IntelSSTDMIC/kmod_info.c b/kext/IntelSSTDMIC/kmod_info.c
+index 5685239..797e17c 100644
+--- a/kext/IntelSSTDMIC/kmod_info.c
++++ b/kext/IntelSSTDMIC/kmod_info.c
+@@ -8,7 +8,7 @@ extern kern_return_t _stop(kmod_info_t *ki, void *data);
+ extern kern_return_t IntelSSTDMIC_kern_start(kmod_info_t *ki, void *data);
+ extern kern_return_t IntelSSTDMIC_kern_stop(kmod_info_t *ki, void *data);
+ 
+-__attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(com.labrouss.IntelSSTDMIC, "1.0.3", _start, _stop)
++__attribute__((visibility("default"))) KMOD_EXPLICIT_DECL(com.labrouss.IntelSSTDMIC, MODULE_VERSION_STRING, _start, _stop)
+ __private_extern__ kmod_start_func_t *_realmain = IntelSSTDMIC_kern_start;
+ __private_extern__ kmod_stop_func_t *_antimain = IntelSSTDMIC_kern_stop;
+ __private_extern__ int _kext_apple_cc = __APPLE_CC__;
+diff --git a/kext/Makefile b/kext/Makefile
+index e740b29..5e0d329 100644
+--- a/kext/Makefile
++++ b/kext/Makefile
+@@ -9,7 +9,7 @@ FW_CML   = Firmware/CML/sof-cml.ri
+ FW_ADL   = Firmware/ADL/sof-adl.ri
+ LAYOUTS  = ../Layouts/Layouts.plist
+ LAYOUTPY = ../tools/embed-layouts.py
+-VERSION  = 1.0.4
++VERSION  = 1.0.6
+ SRC      = IntelSSTDMIC
+ OBJS     = build/IntelSSTDMIC.o build/LayoutConfig.o build/HdaAudioEngine.o build/IntelDspAudioEngine.o \
+            build/DspEngines.o build/DspAudioEngineFactory.o build/DspAudioEngineManager.o \
+@@ -42,7 +42,7 @@ build/Firmware.o: build/Firmware.c
+ 
+ build/kmod_info.o: $(SRC)/kmod_info.c
+ 	@mkdir -p build
+-	clang $(CFLAGS) -c $< -o $@
++	clang $(CFLAGS) -DMODULE_VERSION_STRING='"$(VERSION)"' -c $< -o $@
+ 
+ build/plugin_start.o: $(LILU)/Library/plugin_start.cpp
+ 	@mkdir -p build

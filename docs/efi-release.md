@@ -37,3 +37,12 @@ python3 prepare_efi_extras.py EFI --audio
 脚本从上游下载并校验实测版本 `SimpleHDA 1.0.0`，启用它与包内的 `IntelSSTDMIC`。加载顺序为 `Lilu → AppleALC → IntelSSTDMIC → SimpleHDA`。AppleALC 继续使用本机布局 `101`，Intel SST 使用 ADL SOF 固件和布局 `4`。SimpleHDA 的 AppleHDA 载荷由上游提供。[SimpleHDA 1.0.0](https://github.com/laobamac/SimpleHDA/releases/tag/v1.0.0) · [IntelSSTDMIC 构建说明](../sources/IntelSSTDMIC)
 
 重启后先拔掉耳麦，在「系统设置 → 声音 → 输入」选择内置麦克风并录一段，随后插入 3.5 mm 耳麦测试外接输入。要回到音频准备前的配置，可将 `EFI/OC/config.before-audio.plist` 恢复为 `config.plist`。若只需停用数字麦克风，可在 `Kernel → Add` 禁用 `IntelSSTDMIC.kext`，保留 `SimpleHDA` 和 `AppleALC` 供 3.5 mm 耳麦使用。[实机记录](status-2026-11-27.md)
+
+## 上游更新试装
+
+以 12 月 5 日 GPU 预览第 4 版为底版。先从独立 EFI 启动 `EFI-Wireless`，检查 Wi‑Fi、双向隔空投送、AirPods 和合盖后的回连。使用内置蓝牙时，按上文启用 Air14 的 USB 端口映射。[无线版本说明](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3)
+
+- `EFI-Wireless-DMIC` 额外提供 `IntelSSTDMIC 1.0.6-air14-imic`。执行 `python3 prepare_efi_extras.py EFI --audio` 后，检查冷启动、异常重启和长睡眠后的内置麦克风及耳麦录音。
+- `EFI-Wireless-BT-Idle` 使用 `IntelBluetoothFirmware 2.5.4`。在无线试装通过后，和 `EFI-Wireless` 对比蓝牙空闲时的功耗与长睡眠回连。[蓝牙发行说明](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4)
+
+试装包使用空白设备标识。按上文填写本机标识、校验准备后的配置并从固件启动菜单选择试装入口。

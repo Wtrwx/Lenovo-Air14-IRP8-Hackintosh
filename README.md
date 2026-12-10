@@ -8,6 +8,8 @@
 
 GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含此前的 HDMI 重连和 AirPods A2DP 修正。短测未复现 GPU 复位，长时间稳定性仍待验证。[下载 GPU 预览 EFI](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05-gpu-preview.4/Air14-IRP8-Tahoe-25G332-EFI-GPU-RCS.zip) · [发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.4)
 
+无线试装配置使用 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`。内置麦克风的 `IntelSSTDMIC 1.0.6` 移植与蓝牙固件 `2.5.4` 各有独立的试装包。[试装步骤](docs/efi-release.md#上游更新试装)
+
 ## 硬件与验证范围
 
 | 项目 | 本机配置 |
@@ -32,7 +34,7 @@ GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含�
 | 机身 HDMI 输出 & HiDPI | 已实测 `3840 × 2160`（UI `1920 × 1080 HiDPI @ 144Hz`）与内屏 `120Hz` 同屏工作；已修复显示模式过多导致的设置卡死与 HiDPI 碰撞 |
 | H.264 硬件编码 / 解码 | 原生低延迟硬编已通过 720p 60 帧与 1728×1080 24 帧验证，均输出 P 帧。标准硬编和硬解已有此前实机记录 |
 | AV1 硬件解码 | 独立 `air14-av1` 在本机通过 8-bit 和 4K 10-bit 样片验证。Chromium 接入补丁的完整浏览器测试待完成。[构建与使用](sources/Air14Video) |
-| Wi-Fi / 蓝牙 | AX211 使用 `ForbiddenItlwm 0.7.0-alpha.4`、`IntelBluetoothFirmware 2.5.3`、`BlueToolFixup 2.7.3` 与 `BTLEAdvFixup 0.9.8`；耳机与长睡眠回连待验 |
+| Wi-Fi / 蓝牙 | 12 月 5 日发布包使用 `ForbiddenItlwm 0.7.0-alpha.4`、`IntelBluetoothFirmware 2.5.3`、`BlueToolFixup 2.7.3` 和 `BTLEAdvFixup 0.9.8`；试装版待验证耳机与长睡眠回连 |
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
 | 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`） |
 | 触控板 | 移动、按压左键、轻点、双指滚动、右下角右键可用（`VoodooI2C` polling） |
