@@ -239,7 +239,7 @@
   "tests/display13_port_wait_fixture.cpp": "de1e20f79cf4b756ec9d2df8ce4d642d42941c2479b52a63876103d86fedfbcc",
   "tests/display13_power.cpp": "0997050b278324a1213507fd07a5ad71ada89b8655a5e9f48f52f0e564f257b6",
   "tests/display13_power_bridge.cpp": "a2048db46445a63ba163699222f9465a413f14675856c8a0e1861b8870bf674f",
-  "tests/display13_power_dispatch.py": "079685f111e8781aee148dbb6014e7bc6a9db52dea9bc201cce5d78149920ec2",
+  "tests/display13_power_dispatch.py": "ba548b7ec1004337bfaa505732d60e2da2969099e5652873313adc05dfd99070",
   "tests/display13_retirement.py": "5c1ae5919a15c573e2ea3a98c4a2b15041a9f3a817517fa595a26759489d30d1",
   "tests/display13_retirement_fixture.cpp": "fbd00bc77bfd7354455311aa747b9dc34781e208a0d7a6f6836ce84287992698",
   "tests/display13_shared_registration.py": "085f13f747727022130f2a7846317a35dae1fb33f73d1869a55ade4fe6db9943",
