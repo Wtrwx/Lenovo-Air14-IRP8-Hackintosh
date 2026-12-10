@@ -27,7 +27,7 @@
   "WhateverXe/kern_display13_fb_sysmem.hpp": "592a873392ebbdf6e4d0f8bf8ca17b09d6aae821bb31f2958f92ad4f96870a19",
   "WhateverXe/kern_display13_fb_topology.hpp": "934570ccb73ac4b18fa28f086dda0136a3ad92b9e4b1404429c9a9a10e568044",
   "WhateverXe/kern_display13_firmware.hpp": "8a2cf695e2ce969659f93b5447c38587424d57f40b9d8cc027a801274c58f815",
-  "WhateverXe/kern_display13_framebuffer_power.inc": "62fc169302bf01fc9e38f342443a0a8f4e15c7a860585d023b0f0b845e86c140",
+  "WhateverXe/kern_display13_framebuffer_power.inc": "fa705876853c37e59a0f3917e20e7a1f66dca8f2960b9141f5e0d64c8cd9317f",
   "WhateverXe/kern_display13_hdmi_caps.hpp": "d9403ca8a49dffee485b77b2d2cb25386d46140e3af1ad0790f35073ef44e9a3",
   "WhateverXe/kern_display13_hdmi_scdc.hpp": "d298317689dfe7d131d1264ec6044749f563d687d7046e17c7fe8e47d413663c",
   "WhateverXe/kern_display13_hdmi_wiring.hpp": "1598c489f403d0603943e12884e5016ec1c7ed1ec245545df381fde5d37b9818",

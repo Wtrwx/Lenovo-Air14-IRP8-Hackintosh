@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Replay native power callbacks through the real common wake completion.
 
-Oracle: the donor's Sleep exit owns DidWake; Wake entry owns DidPowerOn,
-including Doze -> Wake. Parked subscribers need completion after a shared restore, with
-or without DSI. Hardware restoration is the boundary mock. No DSI panel,
+Oracle: the donor leaves Sleep through prepareToExitSleep on both Doze
+and Wake requests. Sleep exit owns DidWake; Wake entry owns DidPowerOn.
+Parked subscribers need completion after a shared restore, with or without
+DSI. Hardware restoration is the boundary mock. No DSI panel,
 GPU, kernel scheduling or physical link behavior is emulated here.
 """
 from pathlib import Path
@@ -130,6 +131,22 @@ int main(){
  }
  {Fixture f;hardwareReady=false;assert(XE::wrapDisplay13SetPowerState(&f.fb[0],2)==kIOReturnNotReady);
   assert(!nativeCalls && !wakes[0]);}
+ // The fixed donor's Sleep -> Doze branch calls prepareToExitSleep at
+ // 0x24fb4. It restores shared resources before it can publish DidWake.
+ {Fixture f;hardwareReady=false;
+  assert(XE::wrapDisplay13SetPowerState(&f.fb[1],1)==kIOReturnNotReady);
+  assert(!nativeCalls && !wakes[1] && !ons[1]);
+  assert(Display13FBMemory::field<uint32_t>(&f.fb[1],0x4284)==0);
+  hardwareReady=true;
+  assert(XE::wrapDisplay13SetPowerState(&f.fb[1],1)==kIOReturnSuccess);
+  assert(nativeCalls==1 && wakes[1]==1 && !ons[1]);
+  assert(Display13FBMemory::field<uint32_t>(&f.fb[1],0x4284)==1);}
+ {Fixture f;hardwareReady=false;put(f.fb[1],0x4284,2U);
+  assert(XE::wrapDisplay13SetPowerState(&f.fb[1],1)==kIOReturnSuccess);
+  assert(nativeCalls==1 && !wakes[1] && !ons[1]);}
+ {Fixture f;hardwareReady=false;IOService foreign;
+  assert(XE::wrapDisplay13SetPowerState(&foreign,1)==kIOReturnSuccess);
+  assert(nativeCalls==1);}
  {Fixture f;nativeResult=99;assert(XE::wrapDisplay13SetPowerState(&f.fb[0],2)==99);
   assert(nativeCalls==1 && !wakes[0] && !wakes[1]);}
  {Fixture f;IOService foreign;put(foreign,0x4284,2U);

@@ -80,7 +80,11 @@ uint32_t XE::wrapDisplay13SetPowerState(IOService *fb,uint32_t state) {
                 return callbackXE->dsiNativeWriterHooksReady && dsiNativeUpdateAllowed(fb) ? kIOReturnSuccess : kIOReturnNotReady;
             }
         }
-        if(state==2 && !prepareDisplay13Wake(fb))return kIOReturnNotReady;
+        // Native Sleep -> Doze also calls prepareToExitSleep, whose void
+        // power restore cannot stop subsequent hardware writes on failure.
+        const bool sleepToDoze=state==1 && callbackXE->ownedDisplay13Framebuffer(fb) &&
+            Display13FBMemory::field<uint32_t>(fb,0x4284)==0;
+        if((state==2 || sleepToDoze) && !prepareDisplay13Wake(fb))return kIOReturnNotReady;
         const bool enteringWake=state==2 && callbackXE->ownedDisplay13Framebuffer(fb) &&
             Display13FBMemory::field<uint32_t>(fb,0x4284)!=2;
         const auto status=FunctionCast(wrapDisplay13SetPowerState,callbackXE->orgDSIAttributes[2])(fb,state);
