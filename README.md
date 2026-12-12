@@ -10,6 +10,8 @@ GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含�
 
 12 月 10 日的合并预览第 2 版加入 HDMI 唤醒修复。Air14 本机用内屏 120 Hz 和 HDMI 外屏 144 Hz 通过两次短时唤醒。预览包包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 Air14 的 `IntelSSTDMIC 1.0.6` 移植。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.10-driver-preview.2/Air14-IRP8-Tahoe-25G332-EFI-HDMI-Wake.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [试装步骤](docs/efi-release.md#上游更新试装)
 
+12 月 13 日的电源管理试装包含 Air14Power 0.2.2、电池 ACPI 适配和按需读取 CPU 温度的 SMCProcessor。实机已验证标准、养护和快充档位，养护在 EC 电量约 83% 时停止充电。均衡、安静和性能三档均已通过固件回读。[电源管理试装发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.13-power-preview.1) · [安装与实测](docs/air14-power.md)
+
 ## 硬件与验证范围
 
 | 项目 | 本机配置 |
@@ -36,14 +38,14 @@ GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含�
 | AV1 硬件解码 | 独立 `air14-av1` 在本机通过 8-bit 和 4K 10-bit 样片验证。Chromium 接入补丁的完整浏览器测试待完成。[构建与使用](sources/Air14Video) |
 | Wi-Fi / 蓝牙 | 12 月 5 日发布包使用 `ForbiddenItlwm 0.7.0-alpha.4`、`IntelBluetoothFirmware 2.5.3`、`BlueToolFixup 2.7.3` 和 `BTLEAdvFixup 0.9.8`；试装版待验证耳机与长睡眠回连 |
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
-| 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`） |
+| 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`）。标准、养护、快充已在独立试装版通过固件回读。[电池试装](docs/air14-power.md) |
 | 触控板 | 移动、按压左键、轻点、双指滚动、右下角右键可用（`VoodooI2C` polling） |
 | 开合盖与睡眠唤醒 | 集成 `WhateverXe 0.8.3` 唤醒内存与显示恢复机制并实测常规使用；长睡眠 S0ix / DarkWake 全场景仍在验证 |
 | 摄像头 | 原生 UVC 实际预览、应用访问和 90 秒持续采集已验证；IR 红外与通话长期压测待补 |
 | USB-C DP Alt Mode 视频输出 | 未解决；与普通 USB、Thunderbolt 分别验证 |
 | 麦克风 | 内置 Intel SST 数字麦克风与 3.5 mm 耳麦均已实测录音。[音频配置](docs/efi-release.md#启用麦克风) · [实机记录](docs/status-2026-11-27.md) |
 | 电源键 / Fn | 原生亮度键、Insert/Print Screen 已改用 EFI `SSDT-BKEY`；更多组合键与 `Fn+Q` 待验证 |
-| CPU 温度 | Raptor Lake-P DTS 插件已验证有效读数与负载变化；风扇 RPM 接口未适配 |
+| CPU 温度与散热 | Raptor Lake-P DTS 读数与负载变化已验证。独立试装版支持按需读温及均衡、安静、性能档，风扇 RPM 读数待验证。[散热试装](docs/air14-power.md#cpu-温度和散热档位) |
 | Thunderbolt | 普通 USB 扩展坞设备可枚举；NHI、热插拔和雷电设备未验证 |
 | Apple 账户 | 系统设置登录与 iCloud 账户保存已验证；App Store 下载及 Siri 待验 |
 

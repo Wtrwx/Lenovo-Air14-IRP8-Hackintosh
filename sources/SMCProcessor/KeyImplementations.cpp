@@ -10,6 +10,16 @@
 
 SMC_RESULT TempPackage::readAccess() {
 	uint16_t *ptr = reinterpret_cast<uint16_t *>(data);
+	if (cp->thermalOnDemand) {
+		int16_t temperature;
+		if (!cp->readPackageTemperature(package, temperature))
+			return SmcNotReadable;
+		IOSimpleLockLock(cp->counterLock);
+		*ptr = VirtualSMCAPI::encodeIntSp(type, temperature);
+		IOSimpleLockUnlock(cp->counterLock);
+		return SmcSuccess;
+	}
+
 	IOSimpleLockLock(cp->counterLock);
 	*ptr = VirtualSMCAPI::encodeIntSp(type, cp->counters.tjmax[package] - cp->counters.thermalStatusPackage[package]);
 	cp->quickReschedule();
@@ -19,6 +29,16 @@ SMC_RESULT TempPackage::readAccess() {
 
 SMC_RESULT TempCore::readAccess() {
 	uint16_t *ptr = reinterpret_cast<uint16_t *>(data);
+	if (cp->thermalOnDemand) {
+		int16_t temperature;
+		if (!cp->readCoreTemperature(package, core, temperature))
+			return SmcNotReadable;
+		IOSimpleLockLock(cp->counterLock);
+		*ptr = VirtualSMCAPI::encodeIntSp(type, temperature);
+		IOSimpleLockUnlock(cp->counterLock);
+		return SmcSuccess;
+	}
+
 	IOSimpleLockLock(cp->counterLock);
 	*ptr = VirtualSMCAPI::encodeIntSp(type, cp->counters.tjmax[package] - cp->counters.thermalStatus[core]);
 	cp->quickReschedule();

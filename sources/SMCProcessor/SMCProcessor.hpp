@@ -19,6 +19,7 @@
 #include <Headers/kern_time.hpp>
 
 #include <i386/proc_reg.h>
+#include "thermal_admission.hpp"
 
 class EXPORT SMCProcessor : public IOService {
 	OSDeclareDefaultStructors(SMCProcessor)
@@ -209,6 +210,16 @@ class EXPORT SMCProcessor : public IOService {
 	CPUInfo::CpuGeneration cpuGeneration {CPUInfo::CpuGeneration::Unknown};
 	bool portableThermalOnly {false};
 
+	// On single-package Raptor Lake-P, package DTS is available on the CPU
+	// servicing the SMC read. A core-key read can queue a deferred snapshot.
+	bool thermalOnDemand {false};
+	thread_call_t coreRefreshCall {nullptr};
+	bool coreRefreshPending {false};
+	uint64_t coreRefreshTime {0};
+	DtsSample coreTemperatures[CPUInfo::MaxCpus] {};
+	static constexpr uint64_t CoreRefreshIntervalNs {convertMsToNs(TimerTimeoutMs)};
+	static constexpr uint64_t CoreSampleLifetimeNs {convertScToNs(2)};
+
 	/**
 	 *  CPU model info
 	 */
@@ -266,6 +277,13 @@ class EXPORT SMCProcessor : public IOService {
 	 *  Refresh counter values callback
 	 */
 	void updateCounters(uint32_t cpu);
+
+	void refreshCoreTemperatures();
+	bool readCoreTemperature(size_t package, size_t core, int16_t &temperature);
+	bool readPackageTemperature(size_t package, int16_t &temperature);
+	void releaseSamplingResources();
+	friend class TempCore;
+	friend class TempPackage;
 
 	/**
 	 *  Refresh sensor state on timer basis

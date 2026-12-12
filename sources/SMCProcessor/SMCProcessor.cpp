@@ -23,7 +23,6 @@ extern "C" {
 
 #include "SMCProcessor.hpp"
 #include "KeyImplementations.hpp"
-#include "thermal_admission.hpp"
 
 OSDefineMetaClassAndStructors(SMCProcessor, IOService)
 
@@ -181,6 +180,87 @@ void SMCProcessor::updateCounters(uint32_t cpu) {
 			counters.voltage[package] = getBitField<uint64_t>(rdmsr64(MSR_PERF_STATUS), 47, 32) /
 				static_cast<float>(getBit(13));
 		}
+	}
+}
+
+void SMCProcessor::refreshCoreTemperatures() {
+	struct Snapshot {
+		SMCProcessor *processor;
+		DtsSample byCpu[CPUInfo::MaxCpus] {};
+	} snapshot {this};
+
+	mp_rendezvous_no_intrs([](void *arg) {
+		auto &snapshot = *static_cast<Snapshot *>(arg);
+		const auto &topology = snapshot.processor->cpuTopology;
+		const auto cpu = static_cast<uint32_t>(cpu_number());
+		if (cpu >= CPUInfo::MaxCpus || topology.numberToPackage[cpu] != 0 ||
+			topology.numberToLogical[cpu] >= topology.physicalCount[0])
+			return;
+
+		uint64_t status;
+		if (readMsr(MSR_IA32_THERM_STATUS, status))
+			snapshot.byCpu[cpu] = decodeDtsStatus(status);
+	}, &snapshot);
+
+	IOSimpleLockLock(counterLock);
+	bzero(coreTemperatures, sizeof(coreTemperatures));
+	for (size_t cpu = 0; cpu < CPUInfo::MaxCpus; ++cpu) {
+		if (snapshot.byCpu[cpu].valid && cpuTopology.numberToPhysical[cpu] < cpuTopology.physicalCount[0])
+			coreTemperatures[cpuTopology.numberToPhysical[cpu]] = snapshot.byCpu[cpu];
+	}
+	coreRefreshTime = getCurrentTimeNs();
+	coreRefreshPending = false;
+	IOSimpleLockUnlock(counterLock);
+}
+
+bool SMCProcessor::readCoreTemperature(size_t package, size_t core, int16_t &temperature) {
+	IOSimpleLockLock(counterLock);
+	const auto age = getCurrentTimeNs() - coreRefreshTime;
+	const bool refresh = age >= CoreRefreshIntervalNs && !coreRefreshPending;
+	if (refresh)
+		coreRefreshPending = true;
+
+	const auto sample = coreTemperatures[core];
+	const auto tjmax = counters.tjmax[package];
+	IOSimpleLockUnlock(counterLock);
+
+	if (refresh)
+		thread_call_enter(coreRefreshCall);
+	if (!sample.valid || age >= CoreSampleLifetimeNs)
+		return false;
+	temperature = tjmax - sample.distance;
+	return true;
+}
+
+bool SMCProcessor::readPackageTemperature(size_t package, int16_t &temperature) {
+	uint64_t status;
+	if (!readMsr(MSR_IA32_PACKAGE_THERM_STATUS, status))
+		return false;
+	const auto sample = decodeDtsStatus(status);
+	if (!sample.valid)
+		return false;
+	temperature = counters.tjmax[package] - sample.distance;
+	return true;
+}
+
+void SMCProcessor::releaseSamplingResources() {
+	// Startup can fail before any sampling calls are submitted.
+	for (auto &call : threadHandles) {
+		if (call)
+			thread_call_free(call);
+		call = nullptr;
+	}
+	if (coreRefreshCall) {
+		thread_call_free(coreRefreshCall);
+		coreRefreshCall = nullptr;
+	}
+	if (workloop && timerEventSource)
+		workloop->removeEventSource(timerEventSource);
+	OSSafeReleaseNULL(timerEventSource);
+	OSSafeReleaseNULL(workloop);
+	if (counterLock) {
+		IOSimpleLockFree(counterLock);
+		counterLock = nullptr;
 	}
 }
 
@@ -375,82 +455,65 @@ bool SMCProcessor::start(IOService *provider) {
 
 	DBGLOG("scpu", "obtained generation %d %X:%X:%X", cpuGeneration, cpuFamily, cpuModel, cpuStepping);
 
-	// Prepare time sources and event loops
-	bool success = true;
-	counterLock = IOSimpleLockAlloc();
-	workloop = IOWorkLoop::workLoop();
-	timerEventSource = IOTimerEventSource::timerEventSource(this, [](OSObject *object, IOTimerEventSource *sender) {
-		auto cp = OSDynamicCast(SMCProcessor, object);
-		if (cp) cp->timerCallback();
-	});
-	if (!timerEventSource || !workloop || !counterLock) {
-		provider->setProperty("SMCProcessorStartStatus", "allocation-failed");
-		SYSLOG("scpu", "failed to create workloop, timer event source, or counter lock");
-		success = false;
-	}
-
-	if (success && workloop->addEventSource(timerEventSource) != kIOReturnSuccess) {
-		provider->setProperty("SMCProcessorStartStatus", "event-source-failed");
-		SYSLOG("scpu", "failed to add timer event source");
-		success = false;
-	}
-
-	if (success && !CPUInfo::getCpuTopology(cpuTopology)) {
+	if (!CPUInfo::getCpuTopology(cpuTopology)) {
 		provider->setProperty("SMCProcessorStartStatus", "topology-failed");
 		SYSLOG("scpu", "failed to get cpu topology");
-		success = false;
+		return false;
 	}
 
-	if (success) {
-		provider->setProperty("SMCProcessorPackageCount", cpuTopology.packageCount, 32);
-		provider->setProperty("SMCProcessorLogicalCount", cpuTopology.totalLogical(), 32);
-		provider->setProperty("SMCProcessorStartStatus", "read-tjmax");
-		mp_rendezvous_no_intrs([](void *cpu) {
-			static_cast<SMCProcessor *>(cpu)->readTjmax();
-		}, this);
-
-		if (counters.tjmax[0] == 0) {
-			SYSLOG("scpu", "tjmax temperature is 0, fallback to predefined");
-			// Cannot find this bit in Intel Software Developer manual
-			if (cpuGeneration == CPUInfo::CpuGeneration::Penryn && (rdmsr64(MSR_IA32_PLATFORM_ID) & 0x10000000))
-				counters.tjmax[0] = 105;
-			else
-				counters.tjmax[0] = 100;
-
-			for (uint8_t i = 1; i < cpuTopology.packageCount; i++)
-				counters.tjmax[i] = counters.tjmax[0];
-		}
+	thermalOnDemand = portableThermalOnly && cpuTopology.packageCount == 1;
+	bool success = false;
+	counterLock = IOSimpleLockAlloc();
+	if (counterLock && thermalOnDemand) {
+		coreRefreshCall = thread_call_allocate_with_priority([](thread_call_param_t self, thread_call_param_t) {
+			static_cast<SMCProcessor *>(self)->refreshCoreTemperatures();
+		}, this, THREAD_CALL_PRIORITY_KERNEL);
+		success = coreRefreshCall != nullptr;
+	} else if (counterLock) {
+		workloop = IOWorkLoop::workLoop();
+		timerEventSource = IOTimerEventSource::timerEventSource(this, [](OSObject *object, IOTimerEventSource *) {
+			auto cp = OSDynamicCast(SMCProcessor, object);
+			if (cp) cp->timerCallback();
+		});
+		success = workloop && timerEventSource && workloop->addEventSource(timerEventSource) == kIOReturnSuccess;
+	}
+	if (!success) {
+		provider->setProperty("SMCProcessorStartStatus", "allocation-failed");
+		SYSLOG("scpu", "failed to prepare sensor sampling");
+		releaseSamplingResources();
+		return false;
 	}
 
+	provider->setProperty("SMCProcessorPackageCount", cpuTopology.packageCount, 32);
+	provider->setProperty("SMCProcessorLogicalCount", cpuTopology.totalLogical(), 32);
+	provider->setProperty("SMCProcessorStartStatus", "read-tjmax");
+	mp_rendezvous_no_intrs([](void *cpu) {
+		static_cast<SMCProcessor *>(cpu)->readTjmax();
+	}, this);
+
+	if (counters.tjmax[0] == 0) {
+		SYSLOG("scpu", "tjmax temperature is 0, fallback to predefined");
+		// Cannot find this bit in Intel Software Developer manual
+		if (cpuGeneration == CPUInfo::CpuGeneration::Penryn && (rdmsr64(MSR_IA32_PLATFORM_ID) & 0x10000000))
+			counters.tjmax[0] = 105;
+		else
+			counters.tjmax[0] = 100;
+
+		for (uint8_t i = 1; i < cpuTopology.packageCount; i++)
+			counters.tjmax[i] = counters.tjmax[0];
+	}
 	DBGLOG("scpu", "read tjmax is %d", counters.tjmax[0]);
 
-	if (success) {
-		for (uint32_t cpu=0; cpu < cpuTopology.totalLogical(); ++cpu) {
+	if (!thermalOnDemand) {
+		for (uint32_t cpu = 0; cpu < cpuTopology.totalLogical(); ++cpu) {
 			threadHandles[cpu] = thread_call_allocate(staticThreadEntry, this);
-			if (threadHandles[cpu])
-				thread_call_enter1(threadHandles[cpu], reinterpret_cast<thread_call_param_t>(cpu));
-			else {
+			if (!threadHandles[cpu]) {
 				provider->setProperty("SMCProcessorStartStatus", "thread-allocation-failed");
 				SYSLOG("scpu", "Thread for cpu %u cannot be created", cpu);
-				success = false;
-				break;
+				releaseSamplingResources();
+				return false;
 			}
 		}
-	}
-
-	if (!success) {
-		if (counterLock) {
-			IOSimpleLockFree(counterLock);
-			counterLock = nullptr;
-		}
-		for (uint8_t cpu=0; cpu < cpuTopology.totalLogical(); ++cpu) {
-			while (threadHandles[cpu] && !thread_call_free(threadHandles[cpu]))
-				thread_call_cancel(threadHandles[cpu]);
-			threadHandles[cpu] = nullptr;
-		}
-		OSSafeReleaseNULL(workloop);
-		OSSafeReleaseNULL(timerEventSource);
-		return false;
 	}
 
 	// Some laptop models start core sensors not with 0, but actually with 1.
@@ -494,15 +557,26 @@ bool SMCProcessor::start(IOService *provider) {
 	setupKeys(coreOffset);
 	provider->setProperty("SMCProcessorEventFlags", counters.eventFlags, 32);
 	provider->setProperty("SMCProcessorKeyCount", vsmcPlugin.data.size(), 32);
-
-	timerEventSource->setTimeoutMS(TimerTimeoutMs * 2);
+	setProperty("ThermalOnDemand", thermalOnDemand);
+	setProperty("SensorPollingThreads", thermalOnDemand ? 0 : cpuTopology.totalLogical(), 32);
+	if (thermalOnDemand)
+		refreshCoreTemperatures();
 
 	vsmcNotifier = VirtualSMCAPI::registerHandler(vsmcNotificationHandler, this);
 	provider->setProperty("SMCProcessorStartStatus", vsmcNotifier ? "started" : "notifier-failed");
+	if (!vsmcNotifier) {
+		releaseSamplingResources();
+		return false;
+	}
 
-	DBGLOG("scpu", "starting up cpu sensors done %d", vsmcNotifier != nullptr);
+	if (!thermalOnDemand) {
+		for (uint32_t cpu = 0; cpu < cpuTopology.totalLogical(); ++cpu)
+			thread_call_enter1(threadHandles[cpu], reinterpret_cast<thread_call_param_t>(cpu));
+		timerEventSource->setTimeoutMS(TimerTimeoutMs * 2);
+	}
 
-	return vsmcNotifier != nullptr;
+	DBGLOG("scpu", "starting up cpu sensors done");
+	return true;
 }
 
 void SMCProcessor::quickReschedule() {
