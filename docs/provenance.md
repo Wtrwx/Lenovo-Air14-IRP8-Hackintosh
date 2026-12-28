@@ -19,13 +19,25 @@
 - 参照 Linux i915 的双像素时钟要求，修正 Display 13 watermark 的时钟单位换算，保留带宽、时序与实际读回保护，以适配内屏 120Hz 与外屏 144Hz。
 - `-wex-video-progressive-fix` 路径继续作为实验选项。R2 通过 228 项 CPU/mock 回归测试，R3 通过 229 项。
 
-`docs/graphics-source-sha256.json` 记录当前公开显卡源码文件的校验值。
+## A14RQ01
+
+本版从 [12 月 10 日的 HDMI 预览包](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) 更新显卡驱动和启动配置，沿用其无线、音频、触控板组件与许可证。电源管理组件通过[独立工具](air14-power.md)按固件匹配。
+
+- 参考 [WhateverXe #172 的分析](https://github.com/b00t0x/WhateverXe/issues/172#issuecomment-8019083786) 和 [91270 的队列恢复实现](https://github.com/91270/WhateverXe/commit/3622118b314b60e86cadb08072491c46fc1ed6cf)，适配单活动列表的渲染队列重放和引用计数检查。保留本分支的共享渲染域复位与完成标记处理。多列表、跨引擎和归属不明的任务仍交给原驱动。
+- 首次检测提交队列时，若至少有两个空位，保留归属和游标检查，省去完成标记和依赖读取。只剩一个空位、队列已满或等待后重试时，执行完整检查。
+- 光标尺寸切换和 HDMI 资源释放增加回归测试。光标测试参考上游的[管线检查](https://github.com/b00t0x/WhateverXe/commit/3788780ba83aaf04ee3080063963905e796fb6a1)、[并发回放](https://github.com/b00t0x/WhateverXe/commit/b8f2b490e36da2f6cf6a28d2988f8b9d32f9982a)和[像素时钟检查](https://github.com/b00t0x/WhateverXe/commit/ecf48b2736a225211e77eac5907598c07ae4c8e8)。本版保留 Air14 的显示路径归属检查。
+
+[显卡源码校验清单](graphics-source-sha256.json)中的相对路径以 `sources/WhateverXe/` 为根目录。预览版的安装和回退步骤见 [A14RQ01](efi-release.md#a14rq01)。
+
+## 无线、音频和早期预览
 
 GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpcheck`，处理部分 Intel 控制器在 AirPods 快速重连时的时钟检查失败。BrcmPatchRAM 的合并提交和该分支中的 `BlueToolFixup.cpp` 字节一致。[预览二进制来源](https://github.com/hexxyan/BlueToolFixup-FixA2DP/tree/d8bd62a781d04f5593d03258f4092ec9403e7805) · [官方合并提交](https://github.com/acidanthera/BrcmPatchRAM/commit/9fa6e54d8528b141354735f7ca2381c3e0aa2a9c)
 
 合并预览使用同一发行版的 Tahoe `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`，并包含蓝牙固件空闲挂起和麦克风恢复更新。[无线版本](https://github.com/retropineaple/ForbiddenItlwm/releases/tag/v0.7.0-beta.3) · [蓝牙版本](https://github.com/lshbluesky/IntelBluetoothFirmware/releases/tag/v2.5.4) · [Air14 音频补丁](../sources/IntelSSTDMIC)
 
 合并预览第 2 版的 `A14VD.kext` 从该标签的 WhateverXe 源码构建。驱动在 HDMI 模式设置前补读缺失的 EDID 扩展块，并在从 Sleep 转为 Doze 前检查共享显示电源恢复。[发布记录](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [驱动源码](../sources/WhateverXe)
+
+## 视频与工具
 
 `sources/Air14Video` 提供 AV1 硬件解码工具及应用接入源码。其构建使用 dav1d `1.5.1` 的码流解析与 Intel media-driver 的 AVP CDF 表，遵循各自的上游许可。发布附件提供独立运行所需的二进制与许可。[来源、构建与验证](../sources/Air14Video)
 

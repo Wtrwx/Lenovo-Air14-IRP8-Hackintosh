@@ -90,6 +90,8 @@
 #include "kern_tgl_submit_history.hpp"
 #include "kern_tgl_hang_select.hpp"
 #include "kern_tgl_recovery.hpp"
+#include "kern_tgl_recovery_channel.hpp"
+#include "kern_tgl_render_queue.hpp"
 #include "kern_tgl_reset_poll.hpp"
 #include "kern_tgl_render_reset.hpp"
 #include "kern_tgl_aux_call.hpp"
@@ -339,6 +341,179 @@ namespace {
 uint32_t tglRecoveryCalls {}, tglRecoveryReturns {};
 uint64_t tglRecoveryRecords[16][16] {};
 TGLRecovery::StampOps tglRecoveryStamp {};
+TGLRecovery::GetActiveContexts tglRecoveryHostContexts {};
+TGLRecovery::SchedulerEngineAction tglTimeoutResumeStreamer {}, tglTimeoutNotify {};
+uintptr_t tglRecoveryGetStamps {};
+
+enum class TGLTimeoutAction : uint8_t { Native, SelectActive, Notified };
+static TGLTimeoutAction tglCheckRenderTimeout(void *events, unsigned engine, void **active,
+                                              uint64_t *elapsed, void **secondary, unsigned index) {
+    using TGLRecovery::field;
+    const auto owner = field<void *>(events, 0x10);
+    const auto scheduler = field<void *>(owner, 0x1250);
+    const auto query = field<TGLRecovery::GetActiveContexts>(field<void *>(scheduler, 0), 0x198);
+    query(scheduler, engine, active, elapsed, secondary);
+    if (query != tglRecoveryHostContexts)
+        return TGLTimeoutAction::Native;
+
+    TGLPushMemory memory {tglRecoveryGetStamps};
+    const auto report = TGLRecovery::attributeRenderTimeout(
+        memory, reinterpret_cast<uintptr_t>(owner), reinterpret_cast<uintptr_t>(scheduler),
+        engine, index, reinterpret_cast<uintptr_t>(*active), *elapsed);
+    if (field<void *>(events, 0x10) != owner || field<void *>(owner, 0x1250) != scheduler)
+        return TGLTimeoutAction::Native;
+    auto action = report.selectActive ? TGLTimeoutAction::SelectActive : TGLTimeoutAction::Native;
+    if (report.notifyIdle && !*secondary) {
+        // Preserve the no-context path's resume ordering. The native resume
+        // only clears the paused state. Re-signal the same workloop as push().
+        tglTimeoutResumeStreamer(scheduler, engine);
+        using Resume = void (*)(void *);
+        field<Resume>(field<void *>(scheduler, 0), 0x180)(scheduler);
+        tglTimeoutNotify(scheduler, engine);
+        action = TGLTimeoutAction::Notified;
+    }
+    static uint32_t reported;
+    if (__atomic_fetch_add(&reported, 1, __ATOMIC_RELAXED) < 64)
+        SYSLOG("igfx", "GPU timeout engine %u stamp %u queue %u/%u known %u active %d queue %u/%u current %u action %u",
+               engine, index, report.requested.unfinished, report.requested.queued, report.requested.observed,
+               report.activeIndex, report.active.unfinished, report.active.queued,
+               report.active.currentUnfinished, static_cast<unsigned>(action));
+    return action;
+}
+
+static bool tglInstallRenderTimeoutRecovery(KernelPatcher &patcher, size_t index, mach_vm_address_t address,
+                                            size_t size, uintptr_t getStamps, bool &safe) {
+    constexpr unsigned site = 0x16045, tail = 0x160A3, accept = 0x160B0, idle = 0x16098;
+    constexpr unsigned contexts = 0x380EC, streamerContexts = 0x3A316;
+    constexpr unsigned resumeStreamer = 0x56A2E, notify = 0x37EDC;
+    const uint8_t original[] {
+        0x48,0x8B,0xB8,0x50,0x12,0,0,0x48,0x8B,0x07,0x4C,0x8D,0x65,0xC8,0x48,0x8D,0x4D,0xD0,
+        0x48,0x8D,0x5D,0xC0,0x44,0x89,0xFE,0x4C,0x89,0xE2,0x49,0x89,0xD8,0xFF,0x90,0x98,0x01,0,0,
+        0x49,0x8B,0x04,0x24,0x48,0x8B,0x0B,0x48,0x09,0xC1,0x75,0x2D
+    };
+    const uint8_t progress[] {0x48,0x8B,0xB8,0x50,0x12,0,0,0x48,0x8B,0x07,0x44,0x0F,0xB6,0x3B,
+        0x44,0x89,0xFE,0xFF,0x90,0x50,0x01,0,0,0x84,0xC0,0x0F,0x84,0x84,0,0,0};
+    const uint8_t paused[] {0x49,0x8B,0x46,0x10,0x4C,0x8B,0xA0,0x50,0x12,0,0,0x49,0x8B,0x04,0x24,
+        0x4C,0x89,0xE7,0xFF,0x90,0x78,0x01,0,0,0x4C,0x89,0xE7,0x44,0x89,0xFE,0xE8,0x37,0x09,0x04,0,0x49,0x8B,0x46,0x10};
+    const uint8_t select[] {0x48,0x8B,0x80,0xB8,0,0,0,0x44,0x39,0x68,0x20,0x75,0x06,
+        0x49,0x8B,0x7E,0x10,0xEB,0x6A};
+    const uint8_t resumeIdle[] {0x49,0x8B,0x46,0x10,0x48,0x8B,0x98,0x50,0x12,0,0,0x48,0x89,0xDF,
+        0x44,0x89,0xFE,0xE8,0xA2,0x09,0x04,0,0x48,0x8B,0x03,0x48,0x89,0xDF,0xFF,0x90,0x80,0x01,0,0,
+        0x49,0x8B,0x7E,0x10,0xBE,0x04,0,0,0,0xEB,0x63};
+    const uint8_t nativeReset[] {0xBE,0x06,0,0,0,0xE8,0x36,0x83,0x01,0,0x49,0x8B,0x46,0x10,
+        0x48,0x8B,0xB8,0x50,0x12,0,0,0x48,0x8B,0x07,0x44,0x89,0xFE,0xFF,0x90,0x88,0x01,0,0,
+        0x48,0x8B,0x45,0xC8,0x4C,0x8B,0xB8,0xB8,0,0,0};
+    const uint8_t query[] {0x55,0x48,0x89,0xE5,0x89,0xF0,0x48,0x8B,0xBC,0xC7,0xA0,0x0C,0,0,
+        0x48,0x89,0xD6,0x48,0x89,0xCA,0x4C,0x89,0xC1,0x5D,0xE9,0x0D,0x22,0,0};
+    const uint8_t activePort[] {0x8B,0x47,0x50,0x48,0xC1,0xE0,0x04,0x48,0x8B,0x44,0x07,0x30,
+        0x48,0x85,0xC0,0x74,0x42,0x48,0x89,0xFB,0x48,0x8B,0,0x49,0x89,0x04,0x24};
+    const uint8_t stampRecord[] {0x41,0x89,0x44,0x0F,0x18};
+    const uint8_t nativeNotify[] {0x49,0x8B,0xBC,0xDE,0xA0,0x0C,0,0,0x5B,0x41,0x5E,0x5D,0xE9,0x3B,0x2B,0,0};
+    const auto bytes = reinterpret_cast<const uint8_t *>(address);
+    const auto patchSite = address + site;
+    const auto displacement = reinterpret_cast<int64_t>(tglCheckRenderTimeout) -
+                              static_cast<int64_t>(patchSite + 26);
+    const bool exact = size > resumeStreamer && getStamps == address + 0x8248 &&
+        displacement >= INT32_MIN && displacement <= INT32_MAX &&
+        patcher.solveSymbol<mach_vm_address_t>(index, "__ZN19IGAccelEventMachine12eventTimeoutEi",
+                                               address, size) == address + 0x15F22 &&
+        patcher.solveSymbol<mach_vm_address_t>(index,
+            "__ZN12IGScheduler517getActiveContextsE10IGHwCsTypePP17IGHardwareContextPyS3_", address, size) ==
+            address + contexts &&
+        patcher.solveSymbol<mach_vm_address_t>(index, "__ZN11IGScheduler21resumeCommandStreamerE10IGHwCsType",
+                                               address, size) == address + resumeStreamer &&
+        patcher.solveSymbol<mach_vm_address_t>(index, "__ZN12IGScheduler56notifyE10IGHwCsType",
+                                               address, size) == address + notify &&
+        !memcmp(bytes + 0x15F7B, progress, sizeof(progress)) &&
+        !memcmp(bytes + 0x1601E, paused, sizeof(paused)) &&
+        !memcmp(bytes + site, original, sizeof(original)) &&
+        !memcmp(bytes + site + sizeof(original), resumeIdle, sizeof(resumeIdle)) &&
+        !memcmp(bytes + tail, select, sizeof(select)) &&
+        !memcmp(bytes + 0x16120, nativeReset, sizeof(nativeReset)) &&
+        !memcmp(bytes + contexts, query, sizeof(query)) &&
+        !memcmp(bytes + streamerContexts + 0x14, activePort, sizeof(activePort)) &&
+        !memcmp(bytes + 0x38D14, stampRecord, sizeof(stampRecord)) &&
+        !memcmp(bytes + 0x37F2E, nativeNotify, sizeof(nativeNotify));
+    patcher.clearError();
+    if (!exact)
+        return false;
+
+    tglRecoveryHostContexts = reinterpret_cast<TGLRecovery::GetActiveContexts>(address + contexts);
+    tglTimeoutResumeStreamer = reinterpret_cast<TGLRecovery::SchedulerEngineAction>(address + resumeStreamer);
+    tglTimeoutNotify = reinterpret_cast<TGLRecovery::SchedulerEngineAction>(address + notify);
+    tglRecoveryGetStamps = getStamps;
+    // Same native arguments and output slots, plus the triggering stamp index.
+    // Select the donor's active-channel branch, resume at the no-context log
+    // after notifying, or keep the donor's original active-context test.
+    uint8_t code[sizeof(original)] {
+        0x4C,0x89,0xF7,0x44,0x89,0xFE,0x48,0x8D,0x55,0xC8,0x48,0x8D,0x4D,0xD0,
+        0x4C,0x8D,0x45,0xC0,0x45,0x89,0xE9,0xE8,0,0,0,0,
+        0x3C,static_cast<uint8_t>(TGLTimeoutAction::SelectActive),0x74,accept-(site+30),
+        0x3C,static_cast<uint8_t>(TGLTimeoutAction::Notified),0x74,idle-(site+34),
+        0x48,0x8B,0x45,0xC8,0x48,0x8B,0x4D,0xC0,0x48,0x09,0xC1,0x75,tail-(site+47),
+        0x90,0x90
+    };
+    const auto rel = static_cast<int32_t>(displacement);
+    memcpy(code + 22, &rel, sizeof(rel));
+    patcher.routeBlock(patchSite, code, sizeof(code));
+    const bool ready = patcher.getError() == KernelPatcher::Error::NoError &&
+        !memcmp(bytes + site, code, sizeof(code));
+    patcher.clearError();
+    safe = ready || !memcmp(bytes + site, original, sizeof(original));
+    return ready;
+}
+
+TGLRecovery::EndReset tglReplayEndReset {};
+TGLRecovery::UpdateTail tglReplayUpdateTail {};
+static void tglFinishRenderReplay(void *context) {
+	const auto tail=TGLRecovery::finishRenderReplay(context,tglReplayEndReset,tglReplayUpdateTail);
+	static uint32_t reported;
+	if (tail && !__atomic_exchange_n(&reported,1U,__ATOMIC_RELAXED))
+		SYSLOG("igfx","RCS reset replay published ring tail 0x%x",tail);
+}
+
+// Only the native replay's endReset call loses a prepared hardware tail here.
+// Leave the general context reset and the existing exec-list submission alone.
+static bool tglInstallRenderReplayTail(KernelPatcher &patcher,size_t index,mach_vm_address_t address,
+									 size_t size,bool &safe) {
+	constexpr uint32_t resetSite=0x3A4D6;
+	constexpr uint32_t endOffset=0x7C99E, updateOffset=0x7C5B6;
+	const uint8_t original[] {0xe8,0xc3,0x24,0x04,0x00};
+	const uint8_t caller[] {0x4c,0x89,0xef,0xe8,0xc3,0x24,0x04,0x00,0x49,0x8b,0x85,0xb8,0x00,0x00,0x00};
+	const uint8_t lastSubmit[] {0x4c,0x89,0xf7,0xbe,0x80,0x00,0x00,0x00,0xe8,0x2f,0x01,0x00,0x00};
+	const uint8_t zeroTail[] {0xc7,0x80,0x1c,0x10,0x00,0x00,0x00,0x00,0x00,0x00};
+	const uint8_t endReset[] {0x55,0x48,0x89,0xe5,0x5d,0xe9,0xc4,0xfa,0xff,0xff};
+	const uint8_t publishTail[] {0x48,0x8b,0xbf,0x98,0x00,0x00,0x00,0xe8,0x96,0x45,0xf9,0xff,
+								0x89,0x98,0x1c,0x10,0x00,0x00};
+	const uint8_t ringTail[] {0x8b,0x43,0x64,0xa8,0x07,0x74,0x07};
+	const int64_t delta=reinterpret_cast<int64_t>(tglFinishRenderReplay)-static_cast<int64_t>(address+resetSite+5);
+	const bool exact=size>=endOffset+sizeof(endReset) && delta>=INT32_MIN && delta<=INT32_MAX &&
+		patcher.solveSymbol<mach_vm_address_t>(index,"__ZN26IGHardwareCommandStreamer515processGPUResetEv",address,size)==address+0x3A396 &&
+		patcher.solveSymbol<mach_vm_address_t>(index,"__ZN17IGHardwareContext8endResetEv",address,size)==address+endOffset &&
+		patcher.solveSymbol<mach_vm_address_t>(index,"__ZN17IGHardwareContext17initRingRegistersEv",address,size)==address+0x7C46C &&
+		patcher.solveSymbol<mach_vm_address_t>(index,"__ZN17IGHardwareContext14updateRingTailEj",address,size)==address+updateOffset &&
+		!memcmp(reinterpret_cast<const void *>(address+resetSite-3),caller,sizeof(caller)) &&
+		!memcmp(reinterpret_cast<const void *>(address+0x3A51E),lastSubmit,sizeof(lastSubmit)) &&
+		!memcmp(reinterpret_cast<const void *>(address+0x7C48E),zeroTail,sizeof(zeroTail)) &&
+		!memcmp(reinterpret_cast<const void *>(address+endOffset),endReset,sizeof(endReset)) &&
+		!memcmp(reinterpret_cast<const void *>(address+0x7C5BE),publishTail,sizeof(publishTail)) &&
+		!memcmp(reinterpret_cast<const void *>(address+0x432C7),ringTail,sizeof(ringTail));
+	patcher.clearError();
+	if (!exact) return false;
+	tglReplayEndReset=reinterpret_cast<TGLRecovery::EndReset>(address+endOffset);
+	tglReplayUpdateTail=reinterpret_cast<TGLRecovery::UpdateTail>(address+updateOffset);
+	uint8_t branch[5] {0xe8};
+	const auto displacement=static_cast<int32_t>(delta);
+	memcpy(branch+1,&displacement,sizeof(displacement));
+	const auto site=address+resetSite;
+	patcher.routeBlock(site,branch,sizeof(branch));
+	const auto bytes=reinterpret_cast<const void *>(site);
+	const bool ready=patcher.getError()==KernelPatcher::Error::NoError && !memcmp(bytes,branch,sizeof(branch));
+	patcher.clearError();
+	safe=ready || !memcmp(bytes,original,sizeof(original));
+	return ready;
+}
+
 bool tglRecoverySerialize(void *,void *,OSSerialize *serializer) {
 	uint64_t data[2+16*16] {};
 	data[0]=__atomic_load_n(&tglRecoveryCalls,__ATOMIC_ACQUIRE);
@@ -353,6 +528,30 @@ bool tglRecoverySerialize(void *,void *,OSSerialize *serializer) {
 }
 
 namespace {
+TGLRenderQueue::Targets tglQueueTargets {};
+static bool tglConfigureRenderQueue(KernelPatcher &patcher,size_t index,mach_vm_address_t address,size_t size) {
+    using namespace TGLRenderQueue;
+    if (!tglReplayUpdateTail || !tglReplayEndReset ||
+        !matches(reinterpret_cast<const uint8_t *>(address),size)) return false;
+    const struct { const char *symbol; unsigned offset; } methods[] {
+        {"__ZN17IGHardwareContext10beginResetEv",0x7C8EC},
+        {"__ZN20IGHardwareRingBuffer9resetRingEv",0x4322E},
+        {"__ZN20IGHardwareRingBuffer19resubmitStampToRingEjPj",0x43280},
+        {"__ZN26IGHardwareCommandStreamer520enableStampInterruptEi",0x3A53A},
+        {"__ZN26IGHardwareCommandStreamer514submitExecListEj",0x3A65A}
+    };
+    for (const auto &m : methods) {
+        const auto found=patcher.solveSymbol<mach_vm_address_t>(index,m.symbol,address,size);
+        patcher.clearError();
+        if (found!=address+m.offset) return false;
+    }
+    tglQueueTargets={reinterpret_cast<One>(address+methods[0].offset),
+        reinterpret_cast<One>(address+methods[1].offset),reinterpret_cast<Emit>(address+methods[2].offset),
+        tglReplayUpdateTail,tglFinishRenderReplay,reinterpret_cast<Enable>(address+methods[3].offset),
+        reinterpret_cast<Submit>(address+methods[4].offset)};
+    return true;
+}
+
 uintptr_t tglHangWakeOriginal {};
 using HangForceWake = void (*)(void *, bool, uint32_t);
 HangForceWake tglHangWake {};
@@ -10682,6 +10881,30 @@ void XE::display13WMArmUpdate(IOService *fb) {
 		if(retired==Display13DBUF::Status::Complete) {c.pipe[pipe].watermarkClockHz=actualHz;c.pipe[pipe].wmPending=0;}
 		else result.status=Display13WM::Status::Conflict;
 	}
+    // Tahoe hwSetCursorState enables the new WM at 0x566de, then reacquires
+    // the FB mutex at 0x566ea to write CURCNTR and the selected cursor base.
+    // A mixed flip in that gap can still see the old, enabled cursor twice.
+    // Leave the transaction pending for one native arm. Never poll under
+    // the mutex that the writer needs, acknowledge a frame or free a slice.
+    if(result.status==Display13WM::Status::Conflict && result.check==Display13WM::LatchCheck::CursorSize &&
+       pipe==0 && pending==2 && !old && !c.dbuf.updating && !c.pipe[pipe].destroyingPath &&
+       c.pipe[pipe].wmLatch.check!=Display13WM::LatchCheck::CursorSize &&
+       callbackXE->display13HDMIRetirementRetryReady && callbackXE->display13NativeEmptyHDMIPutReady &&
+       callbackXE->xeProfile.identity==0xA7A08086 && callbackXE->xeProfile.revision==4 &&
+       !callbackXE->xeProfile.overridden() && XELP::kernelOS(version)==XELP::OS::Tahoe &&
+       intent.valid && intent.changed==3 && !trigger[9] && directCursor[8] && !directCursor[9] &&
+       directCursor[10]==result.cursorControl && directCursor[12]==1 && !result.waitUs &&
+       path && Display13FBMemory::singlePath<OSObject *>(fb)==path && adlnWMUpdateAssociated(fb,pipe,path)) {
+        const auto width=c.pipe[pipe].wm[1].width;
+        const auto requested=width==64 ? 0x27U : width==128 ? 0x22U : width==256 ? 0x23U : 0U;
+        if(requested && directCursor[13]==requested &&
+           Display13FBMemory::field<uint32_t>(path,0x170)==requested &&
+           Display13FBMemory::field<uint8_t>(fb,0x4270)==1 &&
+           Display13FBMemory::field<uint32_t>(fb,0x4278)==width) {
+            result.status=Display13WM::Status::Unavailable;
+            c.pipe[pipe].watermarkClockHz=0;
+        }
+    }
     // A cold DSI restart can pause the frame counter during the first
     // native flip. Keep both DDB allocations pinned for the next real flush.
     // No clock qualification or retirement is granted until a frame advances.
@@ -11271,6 +11494,9 @@ void XE::wrapDisplay13CursorDBUF(OSObject *plane) {
 	const auto binding=adlnInspectPathBinding(fb,path,callbackXE->adlnPlatform,callbackXE->adlnOutputWiring);
 	const bool associated=binding.status==TGLFBBinding::Status::Complete && binding.pipe==pipe &&
 		Display13FBMemory::field<OSObject *>(path,0x32C8)==plane;
+	// A cursor callback can arrive with a retained framebuffer during a
+	// native modeset or after path retirement. A rejected request never
+	// acquired the DDB reservation, so the current owner can still retire it.
 	if(callbackXE->display13FBDBUFHooksReady && callbackXE->display13FBWatermarkHooksReady && associated &&
 		c.map && c.access && c.engineEnabled && !c.bridge.state.faulted && !c.clockFaulted && !c.memoryFaulted &&
 		!c.watermarkFaulted && !c.pipe[pipe].destroyingPath && !c.pipe[pipe].wmProgramming && !c.pipe[pipe].wmCommitting && !Display13FBMemory::field<uint8_t>(fb,0x4A48) &&
@@ -11286,8 +11512,8 @@ void XE::wrapDisplay13CursorDBUF(OSObject *plane) {
 			reinterpret_cast<void (*)(void *,uint64_t,uint32_t)>(callbackXE->adlnWMWrite32)(c.access,0x7017C+0x1000*pipe,Display13DBUF::pendingHardwareRaw(c.dbuf,pipe));
 			status=Display13DBUF::finishCursor(io,c.dbuf,pipe);
 		}
+		if(status!=Display13DBUF::Status::Complete)adlnFault(c.dbuf.faulted,__LINE__,static_cast<uint32_t>(status));
 	}
-	if(status!=Display13DBUF::Status::Complete)adlnFault(c.dbuf.faulted,__LINE__,static_cast<uint32_t>(status));
 	record[0]=3;record[1]=static_cast<uint32_t>(status);record[2]=associated;record[3]=c.dbuf.pipe[pipe].pendingRaw;
 	record[4]=c.dbuf.pipe[pipe].primary.start;record[5]=c.dbuf.pipe[pipe].primary.end;record[6]=c.dbuf.pipe[pipe].cursor.start;record[7]=c.dbuf.pipe[pipe].cursor.end;
 	record[8]=c.dbuf.consumers;record[9]=c.dbuf.unretired;record[10]=c.dbuf.owned;record[11]=c.dbuf.updating;record[12]=pipe;record[13]=binding.ddi;
@@ -11377,9 +11603,12 @@ void XE::adlnSetupDBUFPipe(IOService *controller,IOService *fb,unsigned pipe,boo
 		IOLockLock(c.lock);const bool primary=!c.dbuf.faulted;IOLockUnlock(c.lock);
 		if(primary)wrapDisplay13CursorDBUF(plane);
 		IOLockLock(c.lock);
-		const bool allocated=!c.dbuf.faulted && c.dbuf.pipe[pipe].primary.start==layout.primary.start && c.dbuf.pipe[pipe].primary.end==layout.primary.end &&
-			c.dbuf.pipe[pipe].cursor.start==layout.cursor.start && c.dbuf.pipe[pipe].cursor.end==layout.cursor.end;
-		const bool cursor=allocated && (Display13FBDBUFIO {c.map}.read(0x70080+pipe*0x1000)&63);
+		Display13FBDBUFIO readout {c.map};
+		const bool allocated=!c.dbuf.faulted && c.map && c.dbuf.pipe[pipe].primary.start==layout.primary.start && c.dbuf.pipe[pipe].primary.end==layout.primary.end &&
+			c.dbuf.pipe[pipe].cursor.start==layout.cursor.start && c.dbuf.pipe[pipe].cursor.end==layout.cursor.end &&
+			Display13FBIRQ::powered(readout.read(Display13FBIRQ::Driver),pipe) &&
+			Display13DBUF::hardwareMatches(readout,c.dbuf,pipe,layout.primary,layout.cursor);
+		const bool cursor=allocated && (readout.read(0x70080+pipe*0x1000)&63);
 		IOLockUnlock(c.lock);
 		if(allocated && layout.active) {
 			adlnWMEnable(plane,false,false);
@@ -13099,15 +13328,36 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 				installTGLRenderDomainReset(patcher,index,address,size);
 			else
 				IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderDomainResetReady",false);
+			const bool renderTimeoutRequested = recoveryRequested && adlnDetected &&
+				xeProfile.identity == 0xA7A08086 && xeProfile.revision == 4 && !xeProfile.overridden() &&
+				XELP::kernelOS(version) == XELP::OS::Tahoe && checkKernelArgument("-wex-air14-rcs-recovery");
+			bool renderTimeoutSafe = true;
+			const bool renderTimeoutReady = renderTimeoutRequested && recoveryOK && pushWaitReady &&
+				tglInstallRenderTimeoutRecovery(patcher, index, address, size, tglPushGetStamps, renderTimeoutSafe);
+			IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderTimeoutRecoveryReady", renderTimeoutReady);
+			const bool replayTailRequested=recoveryRequested && adlnDetected &&
+				xeProfile.identity==0xA7A08086 && xeProfile.revision==4 && !xeProfile.overridden() &&
+				XELP::kernelOS(version)==XELP::OS::Tahoe && checkKernelArgument("-wex-air14-replay-tail");
+			bool replayTailSafe=true;
+			const bool replayTailReady=replayTailRequested && recoveryOK &&
+				tglInstallRenderReplayTail(patcher,index,address,size,replayTailSafe);
+			IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderReplayTailReady",replayTailReady);
 			// These resource checks also precede probe/start. Include them in
 			// admission reporting so an installed patch set cannot hide an
 			// accelerator rejected before either native lifecycle callback.
 			const bool resourcesReady=(!tglGT2Detected || tglGT2Ready) &&
 				(!display12SmallGTDetected || display12SmallGTReady);
-			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheAdmitted && contextCacheOK;
+			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheAdmitted && contextCacheOK && replayTailSafe && renderTimeoutSafe;
 			// r201: resource/copy diagnostics are absent, not admission requirements.
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLResourceDiagnosticsRemoved",true);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLAcceleratorAdmissionReady", tglAcceleratorReady);
+			tglQueueTargets={};
+			const bool queueReady=tglAcceleratorReady && hostOK && recoveryRequested && recoveryOK &&
+				renderTimeoutReady && replayTailReady && air14StampCacheRequested && completionCacheOK &&
+				adlnDetected && xeProfile.identity==0xA7A08086 && xeProfile.revision==4 && !xeProfile.overridden() &&
+				XELP::kernelOS(version)==XELP::OS::Tahoe && checkKernelArgument("-wex-air14-rcs-queue") &&
+				tglConfigureRenderQueue(patcher,index,address,size);
+			IORegistryEntry::getRegistryRoot()->setProperty("TGLRenderQueueReplayReady",queueReady);
 			patcher.clearError();
    tglRecordStartOrder(2,nullptr);
 			return true;
@@ -16243,6 +16493,19 @@ bool XE::wrapTGLCSBInit(void *streamer,void *owner,void *loop,void *scheduler,un
 void XE::wrapTGLCSBWake(void *streamer) { tglCSBInitialize(streamer); }
 void XE::wrapTGLCSBReset(void *streamer) {
  tglCSBInitialize(streamer);
+ TGLRenderQueue::Plan plan {};
+ if (tglQueueTargets.valid() && TGLRenderQueue::prepare(streamer,plan)) {
+  // Preserve the original head writes and posting read. The constructor
+  // qualifies HWSP, BAR and descriptor offsets just as in CSB initialization.
+  TGLCSBIO io(streamer,0);
+  *reinterpret_cast<uint32_t *>(io.streamer+0x1C04)=TGLCSB::ResetIndex;
+  io.writeTail(TGLCSB::ResetIndex);
+  (void)*reinterpret_cast<volatile uint32_t *>(io.bar+io.pointerReg);
+  TGLRenderQueue::replay(plan,tglQueueTargets);
+  SYSLOG("igfx","RCS queue replay stamp channel %u covered %u pending %u skipped %u",
+         plan.index,plan.prefix,plan.count,plan.skips);
+  return;
+ }
  FunctionCast(wrapTGLCSBReset,callbackXE->orgTGLCSBReset)(streamer);
 }
 void XE::wrapTGLCSBProcess(void *streamer,uint32_t flags) {
@@ -16819,7 +17082,11 @@ bool XE::installTGLSchedulerPush(KernelPatcher &patcher,size_t index,mach_vm_add
 bool XE::wrapTGLSchedulerPush(void *scheduler,void *context,uint32_t start,uint32_t end,bool first,bool last) {
     struct Ops {
         TGLPushMemory memory;uintptr_t scheduler,context;
-        bool sample(TGLPushWait::Snapshot &s){return TGLPushWait::capture(memory,scheduler,context,s);}
+        bool initial {true};
+        bool sample(TGLPushWait::Snapshot &s){
+            const bool first=initial;initial=false;
+            return TGLPushWait::capture(memory,scheduler,context,s,first);
+        }
         void sleep(){
             static uint64_t event;
             assert_wait_timeout(reinterpret_cast<event_t>(&event),THREAD_UNINT,100,1000);

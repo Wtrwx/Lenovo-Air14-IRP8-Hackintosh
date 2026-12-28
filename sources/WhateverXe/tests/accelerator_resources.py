@@ -23,7 +23,8 @@ resources=re.search(r'const bool resourcesReady=.*?;',source,re.S)
 # other installers; their producers are outside this resource/probe test.
 prerequisites = """adlnObserved auxAlignOK blitCopyReady blitInitOK ccsPSReady ccsReady
 completionCacheAdmitted contextCacheOK copyOK cpsOK dmaWriteOK ffModeOK flushOK
-ggttOK gucOK hangOK heapDepthReady hizReady hostOK iosCCSOK observed ok pushWaitReady recoveryOK scratchOK
+ggttOK gucOK hangOK heapDepthReady hizReady hostOK iosCCSOK observed ok pushWaitReady recoveryOK
+renderTimeoutSafe replayTailSafe scratchOK
 semaphoreTLBOK skuReady surfaceABIReady tglMMIOUCReady tlbPreparserOK urbReady""".split()
 code=r'''
 #include "kern_xelp_gt_resources.hpp"
@@ -87,7 +88,7 @@ const Capacity inputs[]={
  {true,{1,0x01,0,0xf0,0xe00fa},1,16,4}
 };
 int main(){IOPCIDevice pci;IOService accelerator;SInt32 score=0;
- for(const auto &input:inputs)for(unsigned failure=0;failure<11;++failure){
+ for(const auto &input:inputs)for(unsigned failure=0;failure<13;++failure){
   XE xe;XE::callbackXE=&xe;
   xe.selectProfile(XELP::identify(((input.small?0x9a60U:0x9a49U)<<16)|0x8086,1));
   assert(xe.tglGT2Detected==!input.small && xe.display12SmallGTDetected==input.small);
@@ -107,6 +108,8 @@ int main(){IOPCIDevice pci;IOService accelerator;SInt32 score=0;
   if(failure==8)xe.heapDepthReady=false;
   if(failure==9)xe.blitCopyReady=false;
   if(failure==10)xe.pushWaitReady=false;
+  if(failure==11)xe.replayTailSafe=false;
+  if(failure==12)xe.renderTimeoutSafe=false;
   selected=failure!=7;nativeCalls=0;xe.report();
   // Admission reporting must include pre-probe resource rejection. This
   // caught the misleading Ready=true report independently of decoder tests.

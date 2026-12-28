@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3-air14-rcs-queue
+
+- Add guarded render timeout recovery, replay tail repair and single-list RCS queue replay for Air14 `8086:A7A0` revision `04` with the matched Tahoe accelerator. Adapt the replay analysis and tests from [91270/WhateverXe](https://github.com/91270/WhateverXe/commit/3622118b314b60e86cadb08072491c46fc1ed6cf). Keep native handling for ambiguous ownership, multiple active lists and other engines.
+- Skip dependency and stamp reads on the initial submission check when at least two slots remain. Keep full checks on the last slot, a full queue and after waiting.
+- Defer a transient cursor size mismatch during a display update and retry a pending HDMI resource release on reconnect. Retain the HDMI wake and VDEnc fixes.
+
 ## 0.8.3-air14-hdmi-wake
 
 - Restore HDMI sink capabilities before modesetting on Air14 when Tahoe rereads only the base EDID during wake.

@@ -151,5 +151,9 @@
   "-wex-dsi-power-test": [],
   "-wex-edp-panel-only": [],
   "-wex-edp-hdmi-only": [],
-  "-wex-wake-memory-observe": []
+  "-wex-wake-memory-observe": [],
+  "-wex-air14-rcs-stamp": [],
+  "-wex-air14-replay-tail": [],
+  "-wex-air14-rcs-recovery": [],
+  "-wex-air14-rcs-queue": []
 }

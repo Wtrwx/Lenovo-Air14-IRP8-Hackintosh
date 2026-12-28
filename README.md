@@ -1,16 +1,24 @@
 # Lenovo Air14 IRP8 Hackintosh
 
-联想小新 Air14 IRP8 的预编译 EFI、macOS 适配源码与配置工具。当前显卡基线使用 Air14 的 WhateverXe R4、从 0.8.7 移植的低延迟 H.264 支持，以及 Graphics `v0.4.6`。[WhateverXe](https://github.com/b00t0x/WhateverXe) · [WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics)
+联想小新 Air14 IRP8 的预编译 EFI、macOS 适配源码与配置工具。显卡基于 Air14 的 WhateverXe R4，保留从 0.8.7 移植的低延迟 H.264 支持，配套使用 Graphics `v0.4.6`。[WhateverXe](https://github.com/b00t0x/WhateverXe) · [WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics)
 
 ## EFI 下载
 
+**12 月 28 日 · A14RQ01 显卡预览版**，适用于 i5-1340P、AX211 和 macOS Tahoe 26.7.2（25G332）。针对 GPU 复位后桌面持续卡顿调整渲染队列恢复，处理光标尺寸切换时的显示冲突，保留 HDMI 重连、唤醒及低延迟 H.264 适配。启动菜单等待缩短至 2 秒。实机已用同一驱动启动并短测内屏 120 Hz，双屏热插拔及真实挂起后的恢复仍待验证。
+
+[下载 A14RQ01 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.28-gpu-preview.1/Air14-IRP8-Tahoe-25G332-EFI-A14RQ01.zip) · [SHA-256](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.28-gpu-preview.1/SHA256SUMS.txt) · [发布说明](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.28-gpu-preview.1) · [安装与回退](docs/efi-release.md#a14rq01) · [配套配置模板](config/Air14-IRP8-Tahoe-25G332.plist)
+
+### 稳定版
+
 **Air14 IRP8 · i5-1340P / AX211 · macOS Tahoe 26.7.2（25G332）**。发行包包含 OpenCore、内屏修复版 WhateverXe、内置麦克风驱动和 SHA‑256 校验文件。使用前请填写自己的设备标识并安装音频与图形依赖。发布页另附独立 WhateverXe 驱动和 AV1 工具。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05/Air14-IRP8-Tahoe-25G332-EFI.zip) · [GitHub 发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05) · [安装与适用范围](docs/efi-release.md)
 
-GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含此前的 HDMI 重连和 AirPods A2DP 修正。短测未复现 GPU 复位，长时间稳定性仍待验证。[下载 GPU 预览 EFI](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.05-gpu-preview.4/Air14-IRP8-Tahoe-25G332-EFI-GPU-RCS.zip) · [发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.4)
+### 电源管理与早期预览
+
+Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充三档，养护在 EC 电量约 83% 时停止充电。均衡、安静和性能三档均已通过固件回读。使用 A14RQ01 时，先补齐 USB 和电池依赖，再按目标机 DSDT 匹配电池和散热适配。[电源管理试装发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.13-power-preview.1) · [安装与实测](docs/air14-power.md)
 
 12 月 10 日的合并预览第 2 版加入 HDMI 唤醒修复。Air14 本机用内屏 120 Hz 和 HDMI 外屏 144 Hz 通过两次短时唤醒。预览包包含 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3`、`BTLEAdvFixup 0.9.12`、`IntelBluetoothFirmware 2.5.4` 和 Air14 的 `IntelSSTDMIC 1.0.6` 移植。[下载 EFI ZIP](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/download/v2026.12.10-driver-preview.2/Air14-IRP8-Tahoe-25G332-EFI-HDMI-Wake.zip) · [发布与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2) · [试装步骤](docs/efi-release.md#上游更新试装)
 
-12 月 13 日的电源管理试装包含 Air14Power 0.2.2、电池 ACPI 适配和按需读取 CPU 温度的 SMCProcessor。实机已验证标准、养护和快充档位，养护在 EC 电量约 83% 时停止充电。均衡、安静和性能三档均已通过固件回读。[电源管理试装发布](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.13-power-preview.1) · [安装与实测](docs/air14-power.md)
+12 月 5 日的 GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含此前的 HDMI 重连和 AirPods A2DP 修正。[发布记录与校验](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.05-gpu-preview.4)
 
 ## 硬件与验证范围
 
@@ -66,7 +74,7 @@ GPU 预览第 4 版试用渲染队列完成指令的缓存刷新调整，包含�
 - [tools/make_hidpi_override.py](tools/make_hidpi_override.py)：生成零 LoDPI/HiDPI 碰撞的显示器 HiDPI `scale-resolutions` 候选文件，并在条目过多时提示 `MPDisplayMgr` 卡顿风险。
 - [构建与配置说明](docs/setup.md)、[来源与修改范围](docs/provenance.md)。
 
-预编译 EFI 通过 GitHub Releases 提供。源码目录提供公共配置模板，EFI 附件附有各组件的源码与许可说明。[公共配置模板](config/Air14-IRP8-Tahoe-25G332.plist) · [来源与修改范围](docs/provenance.md)
+预编译 EFI 通过 GitHub Releases 提供。配置模板须与对应版本的驱动目录一起使用。EFI 附件附有各组件的源码与许可说明。[稳定版模板](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/blob/84d9fd564bba9104ba8e1845628b5c7a4760d3b3/config/Air14-IRP8-Tahoe-25G332.plist) · [A14RQ01 模板](config/Air14-IRP8-Tahoe-25G332.plist) · [来源与修改范围](docs/provenance.md)
 
 ## 构建
 

@@ -10,7 +10,7 @@ void IOLockLock(int*){assert(fbDepth && !ownerDepth);++ownerDepth;}
 void IOLockUnlock(int*){assert(ownerDepth);--ownerDepth;}
 void IORecursiveLockLock(int*){assert(!ownerDepth);++fbDepth;}
 void IORecursiveLockUnlock(int*){assert(fbDepth && !ownerDepth);--fbDepth;}
-struct OSObject {unsigned size;OSObject *getMetaClass(){return this;}unsigned getClassSize(){return size;}};
+struct OSObject {void *vtable;unsigned size;OSObject *getMetaClass(){return this;}unsigned getClassSize(){return size;}};
 using IOService=OSObject;
 struct Map {
  unsigned reads=0;std::map<uint32_t,uint32_t> r;
@@ -38,13 +38,13 @@ struct Pipe {
  unsigned wmPending{};uint64_t watermarkClockHz{};Display13WM::Plan wmProgram[2];Display13WM::Latch wmLatch;
 };
 struct Power {
- int *lock{};IOService *controller{};Map *map{};void *power{};
+ int *lock{};IOService *controller{};Map *map{};void *power{},*access{};
  bool engineEnabled{},clockStopped{},memoryFaulted{},clockFaulted{},watermarkFaulted{};
  struct Bridge {bool bootAdopted{},begun{};struct {bool suspended{},faulted{};}state;}bridge;
  struct {unsigned domains{};}engine;
  Pipe pipe[3];Display13DBUF::State dbuf;
 }display13FBPower;
-static bool badBinding,failPrimary,failWM;static unsigned armCalls;static Display13WM::Latch nextLatch;
+static bool badBinding,failPrimary,failWM,failCursorReadback;static unsigned armCalls;static Display13WM::Latch nextLatch;
 static std::map<unsigned,std::vector<uint64_t>> records;
 struct IORegistryEntry {static IORegistryEntry *getRegistryRoot(){static IORegistryEntry root;return &root;}void setProperty(const char*,void*,unsigned){}};
 void adlnFault(bool &f,unsigned,unsigned=0){f=true;}
@@ -57,10 +57,11 @@ TGLFBBinding::Readout adlnInspectPathBinding(IOService *fb,OSObject *path,void*,
 }
 static IOService *dsiFB=nullptr;
 bool dsiModeTarget(IOService *fb){return fb && fb==dsiFB;}
+bool adlnWriterMappingBound(){return display13FBPower.map && display13FBPower.access;}
 struct XE {
  bool display13FBDBUFHooksReady=true,display13FBWatermarkHooksReady=true;struct {unsigned dsi=0;operator unsigned()const{return 0x78;}}adlnOutputWiring;void *adlnPlatform{};
  bool dsiStopAttempted=false;
- uintptr_t adlnAdjustPixelClock=0;
+ uintptr_t adlnAdjustPixelClock=0,adlnWMWrite32=0;
  static bool dsiSharedWriterStopped(IOService*,unsigned);
  static void wrapAlderLakeNPipeWMSetup(IOService*,IOService*,OSObject*,void*);
  static void adlnSetupDBUFPipe(IOService*,IOService*,unsigned,bool);
@@ -80,12 +81,10 @@ void XE::wrapAlderLakeNPrimaryDBUF(OSObject *plane,unsigned start,unsigned end,b
  c.map->r[0x7027C+0x1000*p]=Display13DBUF::pendingHardwareRaw(c.dbuf,p);
  assert(Display13DBUF::finishPrimary(io,c.dbuf,p)==Display13DBUF::Status::Complete);
 }
-void XE::wrapDisplay13CursorDBUF(OSObject *plane){
- assert(fbDepth&&!ownerDepth);auto &c=display13FBPower;const auto p=planePipe(plane);Display13FBDBUFIO io{c.map};
- assert(Display13DBUF::prepareCursor(io,c.dbuf,p)==Display13DBUF::Status::Complete);
- c.map->r[0x7017C+0x1000*p]=Display13DBUF::pendingHardwareRaw(c.dbuf,p);
- assert(Display13DBUF::finishCursor(io,c.dbuf,p)==Display13DBUF::Status::Complete);
- c.pipe[p].wmPending|=2;
+void nativeCursorWrite(void *access,uint64_t reg,uint32_t value){
+ auto &c=display13FBPower;
+ assert(fbDepth && ownerDepth && access==c.access && (reg==0x7017C || reg==0x7117C || reg==0x7217C));
+ if(!failCursorReadback)c.map->r[reg]=value;
 }
 void XE::wrapDisplay13WMArmUpdate(IOService *fb){
  assert(fbDepth&&!ownerDepth);++armCalls;auto &c=display13FBPower;const auto p=Display13FBMemory::boundPipe(c.pipe,fb);
@@ -101,17 +100,21 @@ struct {bool modeReady=false;} dsiPendingBacking;
 bool dsiPendingTarget(IOService *fb){return fb && fb==pendingBackingFB;}
 // PRODUCTION_SETUP
 alignas(16) static uint8_t ctl[0x1c20],fb[3][0x4b90],paths[3][0x3730],planes[3][0x1c8];
+alignas(16) static uint8_t writer[0x68],writerTable[0x138];
 static int ownerMutex,frameMutex;
 void setup(Map &map){
  memset(ctl,0,sizeof(ctl));memset(fb,0,sizeof(fb));memset(paths,0,sizeof(paths));memset(planes,0,sizeof(planes));
  state={};dsiFB=nullptr;display13FBPower={};auto &c=display13FBPower;c.lock=&ownerMutex;c.controller=(IOService*)ctl;c.map=&map;c.engineEnabled=true;
+ c.access=writer;((OSObject*)writer)->size=sizeof(writer);put(writer,0,static_cast<void *>(writerTable));
+ put(writer,0x60,0x1000000U);state.adlnWMWrite32=reinterpret_cast<uintptr_t>(&nativeCursorWrite);
+ put(writerTable,0x130,state.adlnWMWrite32);
  for(unsigned p=0;p<3;++p){
   ((OSObject*)fb[p])->size=sizeof(fb[p]);((OSObject*)planes[p])->size=sizeof(planes[p]);
   c.pipe[p].memoryFramebuffer=(IOService*)fb[p];put(fb[p],0x4220,&frameMutex);put(fb[p],0x4A00,1U);put(fb[p],0x4A08,(OSObject*)paths[p]);
   put(paths[p],0x32C8,(OSObject*)planes[p]);put(planes[p],0x68,(IOService*)fb[p]);put(planes[p],0x70,(OSObject*)paths[p]);
  }
  Display13FBDBUFIO io{&map};assert(Display13DBUF::begin(io,c.dbuf,7)==Display13DBUF::Status::Complete);
- badBinding=failPrimary=failWM=false;armCalls=0;records.clear();nextLatch={};
+ badBinding=failPrimary=failWM=failCursorReadback=false;armCalls=0;records.clear();nextLatch={};
 }
 int main(){
  using S=Display13WM::Status;using C=Display13WM::LatchCheck;
@@ -181,6 +184,27 @@ int main(){
   assert(!armCalls && !c.watermarkFaulted && !c.dbuf.faulted && c.pipe[p].wmPending==pending);
   assert(!ownerDepth && !fbDepth && records.empty());
  }
+ // Native mode setup can invoke the void cursor callback during a resource
+ // transition. A rejected request cannot poison a sibling or the next
+ // valid allocation on this pipe.
+ for(unsigned transition=0;transition<3;++transition) {
+  Map map;setup(map);auto &c=display13FBPower;Display13FBDBUFIO io{&map};
+  assert(Display13DBUF::bindOffPipe(io,c.dbuf,1)==Display13DBUF::Status::Complete);
+  auto plane=(OSObject*)planes[1];
+  if(transition==0)badBinding=true;
+  if(transition==1)c.pipe[1].wmCommitting=true;
+  if(transition==2)put(fb[1],0x4A48,uint8_t(1));
+  const auto dbuf=c.dbuf;const auto regs=map.r;const auto reads=map.reads;
+  XE::wrapDisplay13CursorDBUF(plane);
+  assert(!c.dbuf.faulted && !memcmp(&dbuf,&c.dbuf,sizeof(dbuf)) && map.r==regs && map.reads==reads);
+  badBinding=false;c.pipe[1].wmCommitting=false;put(fb[1],0x4A48,uint8_t(0));
+  XE::adlnSetupDBUFPipe(c.controller,(IOService*)fb[1],1,false);
+  const auto next=Display13DBUF::plannedLayout(7,1);
+  assert(!c.dbuf.faulted && Display13DBUF::hardwareMatches(io,c.dbuf,1,next.primary,next.cursor));
+ }
+ // A real write/readback failure must still block retirement and reuse.
+ {Map map;setup(map);auto &c=display13FBPower;failCursorReadback=true;
+  XE::wrapDisplay13CursorDBUF((OSObject*)planes[1]);assert(c.dbuf.faulted);}
  // Generic unavailable results, mismatches, timeouts and allocation failures
  // must not be turned into deferred success by the new branch.
  for(unsigned fault=0;fault<5;++fault){

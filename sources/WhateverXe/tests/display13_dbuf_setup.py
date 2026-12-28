@@ -8,7 +8,9 @@ s = read_source(r/'WhateverXe/kern_xe.cpp')
 guard = re.search(r'bool XE::dsiSharedWriterStopped\(.*?\n\}', s, re.S).group()
 body = re.search(r'void XE::adlnSetupDBUFPipe\(.*?\n\}', s, re.S).group()
 pipewm = re.search(r'void XE::wrapAlderLakeNPipeWMSetup\(.*?\n\}', s, re.S).group()
-code = (r / 'tests/display13_dbuf_setup_fixture.cpp').read_text().replace('// PRODUCTION_SETUP', guard+'\n'+body+'\n'+pipewm)
+cursor = re.search(r'void XE::wrapDisplay13CursorDBUF\(.*?\n\}', s, re.S).group()
+code = (r / 'tests/display13_dbuf_setup_fixture.cpp').read_text().replace(
+    '// PRODUCTION_SETUP', '\n'.join([guard, body, pipewm, cursor]))
 with tempfile.TemporaryDirectory(prefix='dbuf-setup-') as d:
     p = Path(d)
     (p / 'test.cpp').write_text(code)

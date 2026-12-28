@@ -8,6 +8,19 @@ separate source/bundle locations do not create a weaker quality boundary.
 
 ## Maintaining test contracts
 
+`display13_cursor_resize` exercises the native interval between enabling
+cursor watermarks and programming cursor control. The fixture models the
+framebuffer mutex, writer, binding, time and MMIO. It calls production
+programming, trigger, flush, latch and DBUF retirement code. One mixed flip
+may defer a cursor-only resize without releasing a slice or granting clock
+authority. A second stale control or an incorrect watermark still faults.
+Test invalid owners, modes, planes and clocks separately. Recovery requires
+a new native flush, the matching live surfaces and a frame from the same
+pipe, followed by independent admission of the second pipe. Real IRQ
+timing, physical displays and wake cycles still require hardware testing.
+The flush fixture builds on WhateverXe commits 3788780ba, b8f2b490e and
+ecf48b273 with the local path-association check intact.
+
 `tgl_recovery` runs the production wrapper and helper against ABI-matched
 reset, scheduler, event-machine, submit and wait callees. The exact TGL donor's
 successful non-render branch provides the increment/submit/one-second wait
@@ -19,6 +32,15 @@ mutants exercise lost or duplicated work, erroneous gating and failure effects.
 This CPU check does not execute the donor's callback bodies, Lilu installation,
 IOAccel locking, GPU execution or stamp retirement. The exact donor guards and
 an observed live recovery are required at those boundaries.
+
+`tgl_render_queue_native` requires the fixed Tahoe accelerator. The physical
+and driver guards and actual CSB reset wrapper run against its scheduler,
+ring, completion and idle code. Check coalesced prefixes, wrap, a second
+reset before retirement, previous tail repair, and native delegation with
+no partial writes. Exercise deliberately duplicated stamps and references.
+The model substitutes Lilu, MMIO, CSB initialization, IRQ and GPU execution.
+Dual banks and engines other than RCS retain the original donor path. The
+native harness and reset analysis build on 91270/WhateverXe 3622118b314b.
 
 `tgl_render_reset` exercises the Air14 shared RCS/CCS reset and replay path.
 The fixture checks original callback delegation and context restoration before
@@ -40,7 +62,10 @@ bytes and failed-route behavior. Run these jobs with
 The native submission and GPU remain hardware-test boundaries.
 
 `tgl_push_wait` exercises the production scheduler wrapper, queue observation
-and native delegation. Queue retirement, a forward stamp on the same queue,
+and native delegation. A first sample with at least two free slots retains
+owner and cursor checks and avoids the stamp getter and dependency reads.
+Test wrapping cursors, the last slot, and full snapshots after every sleep.
+Queue retirement, a forward stamp on the same queue,
 or progress on its unfinished dependency can extend the wait. `tgl_push_wait_native` checks
 registration, kernel collection import binding and the accelerator readiness
 gate with a pinned donor.

@@ -55,7 +55,7 @@ ACCELERATOR_TESTS = """tgl_ccs tgl_completion_cache tgl_cps_color_pipe tgl_ff_do
 tgl_ff_mode tgl_object_preemption tgl_object_selector tgl_render_flush
 dsi_backing_adapter dsi_backing_native tgl_rpcs_native small_gt_urb
 tgl_tlb_preparser tgl_semaphore_tlb tgl_iosurface_compression tgl_gt2_urb tgl_vdenc
-tgl_push_wait tgl_blit_copy tgl_heap_depth""".split()
+tgl_push_wait tgl_blit_copy tgl_heap_depth tgl_render_replay_tail tgl_render_timeout tgl_render_queue""".split()
 
 @dataclass
 class Job:

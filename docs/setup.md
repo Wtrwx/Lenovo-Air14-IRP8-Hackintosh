@@ -2,7 +2,7 @@
 
 匹配 Air14 IRP8、i5-1340P、AX211 与 Tahoe 25G332 的机器可从 GitHub Releases 下载预编译 EFI。[EFI 下载与安装](efi-release.md)
 
-## 显卡源码（Air14 R4 + VDEnc + Graphics v0.4.6）
+## 显卡源码（Air14 R4、VDEnc 和 A14RQ01）
 
 `sources/WhateverXe` 保留基于 WhateverXe `0.8.3` 的源码、独立 CPU/mock 测试、睡眠唤醒/掉电恢复机制及本机适配修改。源目录中的英日 README 说明通用组件与要求；本仓库首页和已知问题描述 Air14 的实际验证范围。
 
@@ -16,11 +16,37 @@ python3 tools/test.py
 
 产物位于该源码目录的 `build/`。构建不会修改正在运行的 EFI，也不会安装 Apple 图形驱动。
 
-`A14VD.kext` 使用 `WhateverXeGraphicsABI = 1`，实测配套为 WhateverXe Graphics v0.4.6（内置 `AppleIntelTGLCompat 0.8.1`）。在 OpenCore 中配置 `A14VD.kext` 时，保留 Lilu 和 AMFIAnchor 的载入顺序，停用旧 WhateverXe 和 WhateverGreen。系统设置与 SIP 要求见上游安装说明。[Graphics v0.4.6](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.6) · [上游安装说明](../sources/WhateverXe/README.md#installation)
+复核 A14RQ01 源码时，可从仓库根目录运行以下命令。它会逐个检查清单中的文件，发现缺失或内容不同就退出。
+
+```sh
+python3 - <<'PY'
+import hashlib, json, pathlib
+root = pathlib.Path("sources/WhateverXe")
+files = json.loads(pathlib.Path("docs/graphics-source-sha256.json").read_text())
+for path, expected in files.items():
+    if hashlib.sha256((root / path).read_bytes()).hexdigest() != expected:
+        raise SystemExit(f"SHA-256 mismatch for {path}")
+print(f"Verified {len(files)} files")
+PY
+```
+
+工具链会在驱动中嵌入构建日期。使用支持 `SOURCE_DATE_EPOCH` 的 Clang 时，可在构建命令前设置 `SOURCE_DATE_EPOCH=1798372800`，对应本次驱动的构建日 2026-12-27。不同路径或工具链生成的 Mach-O UUID 可能不同。发布附件的校验值仅用于核验原件。
+
+默认测试会跳过缺少外部输入的项目。要在已安装匹配 Graphics 的 Intel Mac 上单独验证渲染恢复，可在 `sources/WhateverXe` 目录运行以下命令。测试只读取本机驱动文件，不需要触发真实 GPU 挂起。
+
+```sh
+python3 tools/test.py --jobs 2 \
+  --accelerator /Library/Extensions/AppleIntelTGLGraphics.kext/Contents/MacOS/AppleIntelTGLGraphics \
+  --only tgl_render_queue_native --require tgl_render_queue_native \
+  --only tgl_render_replay_tail_native --require tgl_render_replay_tail_native \
+  --only tgl_render_timeout_native --require tgl_render_timeout_native
+```
+
+[A14RQ01 预览版](efi-release.md#a14rq01)使用 `A14RQ01.kext`，稳定版使用 `A14VD.kext`。两者均使用 `WhateverXeGraphicsABI = 1`，实测配套为 WhateverXe Graphics v0.4.6（内置 `AppleIntelTGLCompat 0.8.1`）。构建产物为 `WhateverXe.kext`，使用预览版模板时将其目录名改为 `A14RQ01.kext`。在 OpenCore 中保留 Lilu 和 AMFIAnchor 的载入顺序，停用旧 WhateverXe 和 WhateverGreen。系统设置与 SIP 要求见上游安装说明。[Graphics v0.4.6](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.6) · [上游安装说明](../sources/WhateverXe/README.md#installation)
 
 ## H.264 硬件编码修补与自检
 
-当前 EFI 搭配官方 Graphics `v0.4.6`，由 `A14VD.kext` 提供原生低延迟 H.264 适配。以下 VADriver 修补命令适用于仍使用 Graphics `v0.4.4` 的旧 EFI。
+当前 EFI 搭配官方 Graphics `v0.4.6`，由 Air14 的 WhateverXe 提供原生低延迟 H.264 适配。以下 VADriver 修补命令适用于仍使用 Graphics `v0.4.4` 的旧 EFI。
 
 在 macOS Tahoe `25G332` 下直接安装原版 `WhateverXe-Graphics v0.4.4` 的 `AppleIntelTGLGraphicsVADriver.bundle` 后：
 1. 原生低延迟 H.264 编码（`feature=0x400`）会触发 VCS0 队列挂起与 GPU 重置；

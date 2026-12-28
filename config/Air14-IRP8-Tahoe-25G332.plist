@@ -775,7 +775,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>IntelBluetoothFirmware-2.5.3.kext</string>
+				<string>IntelBluetoothFirmware-2.5.4.kext</string>
 				<key>Comment</key>
 				<string>Air14 AirDrop Tahoe</string>
 				<key>Enabled</key>
@@ -847,9 +847,9 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>A14VD.kext</string>
+				<string>A14RQ01.kext</string>
 				<key>Comment</key>
-				<string>Candidate A: WhateverXe 0.8.3 + Air 14 ports (paired with WhateverXe-Graphics v0.4.4)</string>
+				<string>WhateverXe 0.8.3 Air14 RCS queue preview + Graphics v0.4.6</string>
 				<key>Enabled</key>
 				<true/>
 				<key>ExecutablePath</key>
@@ -1018,7 +1018,7 @@
 			<key>TakeoffDelay</key>
 			<integer>0</integer>
 			<key>Timeout</key>
-			<integer>5</integer>
+			<integer>2</integer>
 		</dict>
 		<key>Debug</key>
 		<dict>
@@ -1125,7 +1125,7 @@
 				AAAAAAAAAAAAAAAAAAA=
 				</data>
 				<key>boot-args</key>
-				<string>-v keepsyms=1 debug=0x100 -no_compat_check ctrsmt=full -allow3d -disablegfxfirmware -igfxdvmt -wex-display13-trace -wex-edp-hdmi-only msgbuf=33554432 -btleadv</string>
+				<string>keepsyms=1 debug=0x100 -no_compat_check ctrsmt=full -allow3d -disablegfxfirmware -igfxdvmt -wex-air14-replay-tail -wex-air14-rcs-queue -wex-edp-hdmi-only msgbuf=33554432 -btleadv -btlfxa2dpcheck -wex-air14-rcs-stamp -wex-air14-rcs-recovery</string>
 				<key>csr-active-config</key>
 				<data>
 				AwgAAA==

@@ -3,7 +3,7 @@
 [English](README.md)
 
 WhateverXeは、WhateverGreenを基に開発した、一部のIntel Xe-LP内蔵GPU向けにAppleのグラフィックスドライバーを適応させるLiluプラグインです。
-Air14パッケージは、R4のディスプレイ対応、TahoeでのHDMI復帰修正、VDEncのバックポートをWhateverXe Graphics v0.4.6と組み合わせます。検証済みの構成は[Air14のインストールガイド](../../docs/efi-release.md)、リリースごとの変更は[CHANGELOG](CHANGELOG.md)を参照してください。
+Air14プレビュー版は、R4のディスプレイ対応、HDMI復帰とカーソルの修正、VDEncのバックポート、実験的なレンダーキューの復旧機能をWhateverXe Graphics v0.4.6と組み合わせます。対応構成と復元手順は[Air14のインストールガイド](../../docs/efi-release.md#a14rq01)、リリースごとの変更は[CHANGELOG](CHANGELOG.md)を参照してください。
 
 ## 対応範囲
 

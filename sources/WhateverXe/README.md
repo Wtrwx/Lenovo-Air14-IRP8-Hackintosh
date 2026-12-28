@@ -3,7 +3,7 @@
 [日本語](README_ja.md)
 
 WhateverXe is a Lilu plugin, derived from WhateverGreen, that adapts Apple graphics drivers for selected Intel Xe-LP integrated GPUs.
-The Air14 package pairs its R4 display support, Tahoe HDMI wake fix, and VDEnc backport with WhateverXe Graphics v0.4.6. See the [Air14 installation guide](../../docs/efi-release.md) for the tested configuration. The [changelog](CHANGELOG.md) lists release changes.
+The Air14 preview pairs R4 display support, HDMI wake and cursor fixes, the VDEnc backport and experimental render queue recovery with WhateverXe Graphics v0.4.6. See the [Air14 installation guide](../../docs/efi-release.md#a14rq01) for the supported configuration and rollback steps. The [changelog](CHANGELOG.md) lists release changes.
 
 ## Compatibility
 

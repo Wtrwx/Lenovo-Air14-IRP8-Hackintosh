@@ -65,10 +65,11 @@ namespace TGLPushWait {
  }
 }
 
-uintptr_t nativeGetStamps(void *p){assert((uintptr_t)p==task);return stamps;}
+unsigned reads,lookups;
+uintptr_t nativeGetStamps(void *p){++lookups;assert((uintptr_t)p==task);return stamps;}
 struct TGLPushMemory {
  uintptr_t getter;
- template<class T>bool read(uintptr_t address,T &value){return memory.read(address,value);}
+ template<class T>bool read(uintptr_t address,T &value){++reads;return memory.read(address,value);}
  uintptr_t getStamps(uintptr_t p){return getter?reinterpret_cast<uintptr_t(*)(void*)>(getter)((void*)p):0;}
 };
 int assert_wait_timeout(event_t e,int mode,uint32_t interval,uint32_t scale){assert(e&&mode==THREAD_UNINT&&interval==100&&scale==1000);return 0;}
@@ -102,7 +103,7 @@ void reset(bool full=true,uint64_t pushed=10){
  memory.put<uintptr_t>(w,base+0x80000);memory.put<uint32_t>(w+8,0x10000|16);
  memory.put<uint32_t>(w+12,100);memory.put<uint32_t>(stamps+16*64,1);
  object.tglPushGetStamps=(uintptr_t)nativeGetStamps;
- step=nativeCalls=nativeEnqueues=0;hardware=[](unsigned){};observed={};
+ reads=lookups=step=nativeCalls=nativeEnqueues=0;hardware=[](unsigned){};observed={};
 }
 void pop(){memory.put<uint64_t>(queue+0x4000,(memory.get<uint64_t>(queue+0x4000)+1)%512);}
 void check(bool result,unsigned sleeps,unsigned calls,bool native=true){
@@ -130,6 +131,17 @@ int main(){unsigned cases=0;
  puts("PASS production nofault policy: canonical bounded reads, overflow, missing/partial/unmapped copy rejection");
 
  for(bool n:{false,true}){reset(false);check(n,0,1,n);++cases;}
+ // Include empty, wrapping, one remaining reservation, and full queues.
+ for(uint64_t tail:{0ULL,1ULL,223ULL,510ULL,511ULL})for(unsigned used:{0U,1U,509U,510U,511U}){
+  reset(false,tail);memory.put<uint64_t>(queue+0x4000,(tail+512-used)%512);
+  hardware=[](unsigned){pop();pop();pop();};
+  check(true,used==511,1);
+  if(used<=509)assert(reads==10&&!lookups&&!observed.waited&&!observed.delegated);
+  else assert(lookups==1+(used==511)&&observed.last.stamps==stamps&&!observed.delegated);
+  ++cases;
+ }
+ reset(false);memory.put<uintptr_t>(stream+0x20,sched+8);check(false,0,1,false);
+ assert(observed.delegated&&!lookups);++cases;
  reset();check(false,25000,0);++cases;
  reset();hardware=[](unsigned t){if(t==20000||t==40000)memory.put<uint32_t>(stamps+16*64,1+t/20000);if(t==60000)pop();};check(true,60000,1);++cases;
  reset();hardware=[](unsigned t){if(t==20000)memory.put<uint32_t>(stamps+7*64,99);};check(false,25000,0);++cases;
@@ -161,6 +173,9 @@ int main(){unsigned cases=0;
 }
 '''
 mutations=[
+ ('eager_stamps','header','if(initial &&','if(false &&'),
+ ('one_slot','header','< Slots-2','< Slots-1'),
+ ('stale_after_sleep','wrapper','initial=false;','initial=true;'),
  ('no_refresh','header','if(changed)remaining=NativeSleeps;','if(changed)remaining=remaining;'),
  ('unrelated_progress','header','const uint32_t changed=progress(r.last,next);','const uint32_t changed=1;'),
  ('changed_head','header','a.head==b.head&&',''),

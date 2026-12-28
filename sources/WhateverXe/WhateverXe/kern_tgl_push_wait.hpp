@@ -21,18 +21,25 @@ struct Snapshot {
 };
 // Memory and the native getStamps leaf are boundaries; the same layout reader
 // is exercised by CPU fixtures with an address-space adapter.
-template<class Memory> bool capture(Memory &m,uintptr_t scheduler,uintptr_t context,Snapshot &s) {
+template<class Memory> bool capture(Memory &m,uintptr_t scheduler,uintptr_t context,Snapshot &s,bool initial=false) {
  uintptr_t state{},owner{},task{},streamOwner{},streamScheduler{};int32_t index{};uint8_t engine{};
  if(!m.read(context+0xB8,state)||!m.read(state+0x20,index)||index<0||index>=64 ||
-    !m.read(scheduler+0x10,owner)||!m.read(owner+0x150,task)||
+    !m.read(scheduler+0x10,owner)||
     !m.read(scheduler+0xAA0+uintptr_t(index)*8,s.queue)||
     !m.read(context+0x6C,engine)||engine>=5||
     !m.read(scheduler+0xCA0+uintptr_t(engine)*8,s.streamer)||
     !m.read(s.streamer+0x10,streamOwner)||streamOwner!=owner||
     !m.read(s.streamer+0x20,streamScheduler)||streamScheduler!=scheduler) return false;
- s.index=uint32_t(index);s.owner=owner;s.task=task;s.state=state;s.stamps=m.getStamps(task);
- if(!s.stamps||!m.read(s.queue+0x4000,s.retired)||!m.read(s.queue+0x4048,s.pushed)||
-    s.retired>=Slots||s.pushed>=Slots||!m.read(s.stamps+uintptr_t(index)*64,s.own))return false;
+ if(!m.read(s.queue+0x4000,s.retired)||!m.read(s.queue+0x4048,s.pushed)||
+    s.retired>=Slots||s.pushed>=Slots)return false;
+ s.index=uint32_t(index);s.owner=owner;s.state=state;
+ // A non-full first sample goes straight to native push, which still owns
+ // reservation and rechecks capacity. Keep the last free slot on the slow
+ // path. Never return partial progress data to a waiter after it sleeps.
+ if(initial && ((s.pushed-s.retired)&(Slots-1)) < Slots-2)return true;
+ if(!m.read(owner+0x150,task))return false;
+ s.task=task;s.stamps=m.getStamps(task);
+ if(!s.stamps||!m.read(s.stamps+uintptr_t(index)*64,s.own))return false;
  const uintptr_t wait=s.streamer+0x1400+uintptr_t(index)*32;
  if(!m.read(wait,s.head)||!m.read(wait+8,s.flags)||!m.read(wait+12,s.target))return false;
  s.dependency=s.flags&0xFFFF;

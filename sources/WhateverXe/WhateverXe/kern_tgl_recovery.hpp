@@ -11,6 +11,8 @@ template<typename T> inline T &field(void *p, unsigned offset) {
 
 using SubmitStamp=void (*)(void *);
 using WaitStamp=bool (*)(void *,uint32_t *,uint32_t,uint32_t);
+using EndReset=void (*)(void *);
+using UpdateTail=void (*)(void *,uint32_t);
 struct StampOps { SubmitStamp submit; WaitStamp wait; };
 enum class StampStatus : uint8_t { NotRun, Complete, TimedOut };
 
@@ -22,6 +24,27 @@ struct Result {
 	StampStatus stamp;
 	uint32_t targetStamp, observedStamp;
 };
+
+// The caller is the verified replayer, with the native scheduler holding the
+// context alive. endReset initializes the image after replay wrote the ring.
+inline uint32_t finishRenderReplay(void *context,EndReset endReset,UpdateTail updateTail) {
+	endReset(context);
+	const auto channel=field<void *>(context,0xB8);
+	const auto ring=channel ? field<void *>(channel,0x130) : nullptr;
+	if (!ring || field<void *>(ring,0x20)!=context || field<uint8_t>(ring,0x40)!=0)
+		return 0;
+	const auto image=field<void *>(ring,0x18);
+	const auto buffer=field<void *>(context,0x98);
+	if (!image || !buffer || field<void *>(buffer,0x38)!=image || field<uint32_t>(image,0x101C))
+		return 0;
+	const auto length=field<uint32_t>(ring,0x8C);
+	const auto tail=field<uint32_t>(ring,0x64);
+	if (!tail || (tail&7) || tail>=length || length<4096 || (length&(length-1)))
+		return 0;
+	updateTail(context,tail);
+	__asm__ volatile("sfence" ::: "memory");
+	return tail;
+}
 
 // Keep the ICL single-pass contract for a failed reset and non-BCS engines.
 // On successful Blit reset, replay the donor's bounded completion sequence:

@@ -304,7 +304,7 @@ inline bool clockFits(const Snapshot &s,uint64_t nativeHz) {
         (!s.cursorActive || (s.cursor && s.cursor->status==Status::Complete &&
             pixelRateFits(s.cursor->pixelHz,nativeHz)));
 }
-enum class LatchCheck : uint32_t {None,Controls,OtherPlane,DSB,Clock,Registers,Live,Frame,AwaitingScanout,AwaitingFlip};
+enum class LatchCheck : uint32_t {None,Controls,OtherPlane,DSB,Clock,Registers,Live,Frame,AwaitingScanout,AwaitingFlip,CursorSize};
 struct Latch {
     Status status {Status::Unavailable};
     uint32_t frameBefore {},frameAfter {},waitUs {},budgetUs {},lastReg {},expected {},observed {};
@@ -370,7 +370,11 @@ template<class IO> Latch latch(IO &io,const Snapshot &s) {
         const bool preparing=plane!=UINT32_MAX && !(plane&Enabled);
         if(pipe==UINT32_MAX || plane==UINT32_MAX || cursor==UINT32_MAX || (pipe&0xC0000000)!=0xC0000000 ||
            (!preparing && (!(plane&Enabled) || !supportedRGBControl(plane) || (((plane>>10)&7)==4)!=s.primary->yTiled)) ||
-           bool(cursor&0x27)!=s.cursorActive || (s.cursorActive && !cursorMatches(cursor,s.cursor->width))) {r.status=Status::Conflict;return r;}
+           bool(cursor&0x27)!=s.cursorActive) {r.status=Status::Conflict;return r;}
+        if(s.cursorActive && !cursorMatches(cursor,s.cursor->width)) {
+            if(!preparing && cursorWidth(cursor))r.check=LatchCheck::CursorSize;
+            r.status=Status::Conflict;return r;
+        }
         // No autonomous DSB writer is admitted by this direct-MMIO proof.
         for(unsigned p=1;p<5;++p) {
             const auto reg=0x70180+bank+0x100*p;
