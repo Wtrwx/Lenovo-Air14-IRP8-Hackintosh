@@ -1,0 +1,23 @@
+diff --git a/VoodooGPIO/VoodooGPIOIntel.cpp b/VoodooGPIO/VoodooGPIOIntel.cpp
+index 6646675..35be662 100644
+--- a/VoodooGPIO/VoodooGPIOIntel.cpp
++++ b/VoodooGPIO/VoodooGPIOIntel.cpp
+@@ -494,6 +494,8 @@ void VoodooGPIOIntel::intel_gpio_irq_init() {
+     for (size_t i = 0; i < ncommunities; i++) {
+         struct intel_community *community = &communities[i];
+         IOVirtualAddress base = community->regs;
++        if (!base)
++            continue;
+ 
+         for (unsigned gpp = 0; gpp < community->ngpps; gpp++) {
+             /* Mask and clear all interrupts */
+@@ -680,6 +682,9 @@ bool VoodooGPIOIntel::start(IOService *provider) {
+         }
+     }
+ 
++    /* Mask and clear any BIOS-leftover GPIO interrupts before exposing controller or unmasking IO-APIC IRQ 14. */
++    intel_gpio_irq_init();
++
+     for (int i = 0; i < ncommunities; i++) {
+         communities[i].pinInterruptActionOwners = IONew(OSObject*, communities[i].npins);
+         if (!communities[i].pinInterruptActionOwners) {

@@ -49,6 +49,12 @@ GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpchec
 - `prepare_efi_extras.py`：由用户下载并校验 `USBToolBox` 和 `ECEnabler`，启用 USB 端口映射与电池支持所需的配置。
 - `make_hidpi_override.py` 与 `fix_panel_edid.py`：本地生成显示覆盖与校验修正 plist 的辅助脚本，包含 HiDPI/LoDPI 碰撞拒绝与数量预警。
 
-ACPI 中的 PNLF、polling 触控板和亮度热键 SSDT、I2C 匹配注入器及文档同样按仓库 BSD-3-Clause 许可提供，不包含整机固件表、SMBIOS 身份或面板原始转储。
+## 2027-01-01 更新（触控板 GPIO、无线与唤醒）
+
+- **触控板 GPIO 中断**：基于上游 [VoodooI2C](https://github.com/VoodooI2C/VoodooI2C)（`dc1d2df5c415fad1d9652da1899b2f00aa72c574`）、[VoodooGPIO](https://github.com/VoodooI2C/VoodooGPIO)（`fa247b01d4bd581638b7da556a82d6449052d578`）、[VoodooI2CHID](https://github.com/VoodooI2C/VoodooI2CHID)（`4b55c7bd08ca9b74e8726989f9add5a6724b3e62`）与 [VoodooInput](https://github.com/acidanthera/VoodooInput)（`d897813718c2ef9ad143b6a86240fe52dcb1693e`），仅附带 `sources/VoodooI2C-Air14/patches/voodoogpio-intel-irq-init.patch` 与 `IOPCIMatch = 0x51e88086` 两处最小加固。[构建与验证](../sources/VoodooI2C-Air14)
+- **无线与蓝牙**：当前模板采用 Tahoe 版 `ForbiddenItlwm 0.8.0-alpha.2` 与 `BTLEAdvFixup 0.9.15`（沿用 `IntelBluetoothFirmware 2.5.4` 与 `BlueToolFixup 2.7.3`）。[ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)
+- **唤醒与 S0ix**：实机配合上游 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`（公开仓库不提交其二进制），并新增针对 Air14 DSDT 的 Darwin 专用 `SSDT-AIR14-GUAM.dsl` 与 `SSDT-AIR-I2C.dsl`。[实机记录](status-2027-01-01.md)
+
+ACPI 中的 PNLF、GPIO/polling 触控板、GUAM 唤醒和亮度热键 SSDT、I2C 匹配注入器及文档同样按仓库 BSD-3-Clause 许可提供，不包含整机固件表、SMBIOS 身份或面板原始转储。
 
 `sources/SMCProcessor` 基于 Acidanthera VirtualSMC 1.3.8 的 SMCProcessor 和公开 SDK，保留原许可、版权及上游文件校验值，仅启用 Intel family 6 model BA 的 DTS 温度路径。

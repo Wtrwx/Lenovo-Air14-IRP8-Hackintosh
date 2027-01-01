@@ -79,7 +79,7 @@ python3 tools/run_verify_vt_h264.py --tool ./build/verify_vt_h264 --out ./build/
 
 ## 隔空投送与蓝牙
 
-仓库的试装配置使用 Tahoe 版的 `ForbiddenItlwm 0.7.0-beta.3` 和 `BTLEAdvFixup 0.9.12`。在 12 月 5 日的发行包上使用其随附配置。按 `Lilu → IntelBluetoothFirmware → BlueToolFixup → BTLEAdvFixup → ForbiddenItlwm` 加载，启动参数含 `-btleadv`。填写本机的 `PlatformInfo → Generic`，并开启 `PlatformInfo → UpdateNVRAM`。合并配置时停用 `AirportItlwm`、`itlwm`、`IntelBTPatcher` 和 `IntelBTUnified`。[上游安装说明](https://github.com/retropineaple/ForbiddenItlwm/blob/v0.7.0-beta.3/docs/INSTALL.md) · [试装步骤](efi-release.md#上游更新试装)
+仓库当前配置模板使用 Tahoe 版的 `ForbiddenItlwm 0.8.0-alpha.2` 和 `BTLEAdvFixup 0.9.15`（较早期 12 月 5 日发行包与 12 月 10 日预览包分别使用各自随附版本）。按 `Lilu → IntelBluetoothFirmware → BlueToolFixup → BTLEAdvFixup → ForbiddenItlwm` 加载，启动参数含 `-btleadv`。填写本机的 `PlatformInfo → Generic`，并开启 `PlatformInfo → UpdateNVRAM`。合并配置时停用 `AirportItlwm`、`itlwm`、`IntelBTPatcher` 和 `IntelBTUnified`。[ForbiddenItlwm 上游](https://github.com/retropineaple/ForbiddenItlwm) · [2027-01-01 实机记录](status-2027-01-01.md)
 
 ### 旧版蓝牙回退（IntelBTUnified）
 
@@ -99,13 +99,14 @@ python3 tools/patch_intelbtunified_ax211_fw.py \
 
 [`config/OpenCore-fragment.plist`](../config/OpenCore-fragment.plist) 不是完整可启动配置，只包含以下本机适配项：
 
-- `SSDT-AIR-PNLF.aml` 与 `SSDT-AIR-I2CP.aml` 两条 ACPI Add 记录。
-- 对本机 DSDT 中 TPD0 `_CRS` 的精确重命名。限定 DSDT 长度、OEM Table ID、完整方法字节及一次匹配。
-- 本机固定 DVMT 设置对应的 framebuffer 属性与 I2C polling 属性。
+- `SSDT-AIR-PNLF.aml`、`SSDT-AIR-I2C.aml`（GPIO 中断模式）与 `SSDT-AIR14-GUAM.aml`（Darwin 唤醒 `RPL1` 恢复）三条 ACPI Add 记录。
+- 对本机 DSDT 中 `TPD0 _CRS` 与 `GUAM` 的精确单次重命名。限定 DSDT 长度、OEM Table ID、方法签名及一次匹配。
+- 本机固定 DVMT 设置对应的 framebuffer 属性（已移除旧 `force-polling` 属性）。
+- `PlatformInfo → Generic → ProcessorType = 3842` 与 `NVRAM` `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102` 下的 `RestrictEvents` CPU 名称配置（`revpatch=cpuname,sbvmm`、`revcpu=1`、`revcpuname=Intel Core i5-1340P`）。
 - 本机使用的相关启动参数（默认不含实验性 `-wex-video-progressive-fix`）。
 - 当前显示恢复候选使用的 `UEFI → Output → ReconnectGraphicsOnConnect = true`。
 
-需逐项合并到已有 OpenCore 配置，保留其其他必要项。片段中的 `boot-args` 也需要合并，不能直接覆盖已有参数。对不同固件必须重新检查 ACPI 路径和匹配条件，不能把重命名改成全局 `_CRS` 替换。
+需逐项合并到已有 OpenCore 配置，保留其其他必要项。片段中的 `boot-args` 也需要合并，不能直接覆盖已有参数。对不同固件必须重新检查 ACPI 路径和匹配条件，不能把重命名改成全局 `_CRS` 或 `GUAM` 替换。公共模板 `config/Air14-IRP8-Tahoe-25G332.plist` 默认使用静音快速启动配置（`Timeout = 3`、`Target = 0`、`AppleDebug = False`、`DisplayLevel = 0`、`ApplePanic = True`）。
 
 当前 HDMI 路径使用 `-wex-edp-hdmi-only`，根据连接器和显示器能力协商 HDMI 2.0。使用这条路径时移除 `-wex-edp-panel-only`；后者保留为内屏恢复策略，会优先禁用外屏。`-igfxdvmt` 与片段里的 framebuffer 内存属性针对本机固定预分配情况，不是适用于所有机器的通用内存扩容设置。
 
@@ -149,6 +150,9 @@ python3 tools/make_hidpi_override.py \
 ```sh
 mkdir -p build/acpi
 iasl -p build/acpi/SSDT-AIR-PNLF ACPI/SSDT-AIR-PNLF.dsl
+iasl -p build/acpi/SSDT-AIR-I2C ACPI/SSDT-AIR-I2C.dsl
+iasl -p build/acpi/SSDT-AIR14-GUAM ACPI/SSDT-AIR14-GUAM.dsl
+# 如需 polling 回退：
 iasl -p build/acpi/SSDT-AIR-I2CP ACPI/SSDT-AIR-I2CP.dsl
 ```
 
@@ -156,11 +160,15 @@ PNLF 源码只对 Darwin 暴露设备，不写旧版 PWM MMIO。本机使用 `_U
 
 ## 触控板与电池
 
-触控板采用 VoodooI2C 2.9.1、VoodooI2CHID、polling SSDT 和本机 I2C 控制器匹配注入器。SSDT 保留其他操作系统原有 `_CRS` 行为；注入器仅匹配 `8086:51E8`。
+当前主方案启用 `SYNA2BA6` **GPIO 中断模式**：使用上游 `VoodooI2C 2.9.2`、`VoodooGPIO 1.1`（`VoodooGPIOTigerLakeLP`）、`VoodooI2CHID 1.0` 和 [`ACPI/SSDT-AIR-I2C.dsl`](../ACPI/SSDT-AIR-I2C.dsl)，并应用 [`sources/VoodooI2C-Air14`](../sources/VoodooI2C-Air14) 中的两处最小加固（`VoodooGPIOIntel::start()` 清理遗留中断、收窄 `IOPCIMatch` 为 `0x51e88086` 以保持 `I2C1` 未绑定）。此模式下不再需要 `force-polling` 或 `AIR14-I2C-D0.kext`。
 
-将 [`config/AIR14-I2C-D0.Info.plist`](../config/AIR14-I2C-D0.Info.plist) 放到自行建立的 `AIR14-I2C-D0.kext/Contents/Info.plist`。这是不含可执行文件的匹配注入器，仍依赖 VoodooI2C 实际驱动，加载顺序位于 VoodooI2C 后、VoodooI2CHID 前。
+**polling 回退方案**：如需回退，可改用 [`ACPI/SSDT-AIR-I2CP.dsl`](../ACPI/SSDT-AIR-I2CP.dsl)、在 `PciRoot(0x0)/Pci(0x15,0x0)` 添加 `force-polling`，并将 [`config/AIR14-I2C-D0.Info.plist`](../config/AIR14-I2C-D0.Info.plist) 放入自行建立的 `AIR14-I2C-D0.kext/Contents/Info.plist`（不含可执行文件的匹配注入器，加载顺序位于 `VoodooI2C` 后、`VoodooI2CHID` 前）。
 
 电池使用 VirtualSMC、ECEnabler 和 SMCBatteryManager；本机验证版本分别为 1.3.9、1.0.6、1.3.8。它们的二进制和许可证从各自上游获取。
+
+### FAT32 ESP 维护要点
+
+在 macOS 下更新 FAT32 EFI 分区时，务必使用 `COPYFILE_DISABLE=1` 复制 kext 并避免产生 `._*` AppleDouble 文件。每次修改后卸载分区并执行 `sudo fsck_msdos -n /dev/rdisk0s1` 校验；macOS `msdosfs` 可能隐藏 FAT32 长文件名（LFN）目录项损坏，而 UEFI `EnhancedFatDxe` 会因此报 `Info.plist is missing for injected kext` 并中断启动。
 
 ## 120Hz 与内屏 EDID 校验
 

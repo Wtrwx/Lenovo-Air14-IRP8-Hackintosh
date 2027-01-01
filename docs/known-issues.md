@@ -12,12 +12,13 @@
 
 - **机身 HDMI 输出与 HiDPI（日常已通，长期场景待续测）**：使用 `-wex-edp-hdmi-only` 结合显示模式精简（零碰撞 15 项 `scale-resolutions`）后，外屏 `3840×2160`（UI `1920×1080 HiDPI @ 144Hz`）与内屏 `2880×1800`（UI `1440×900 HiDPI @ 120Hz`）可同屏稳定使用，且系统设置“显示器”已秒开无卡死。
 - **HDMI 短时唤醒**。合并预览第 2 版加入 HDMI 唤醒修复。本机修复版使用 144 Hz HDMI 外屏和 120 Hz 内屏完成两次短时唤醒，双屏均恢复显示，桌面可操作。[合并预览第 2 版](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2)
-- **长睡眠与 S0ix（仍待分段验收）**：`WhateverXe 0.8.3-air14` 已集成 `restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT` 及本机退场/热插拔保护；日常合盖/开盖与常规重启用例可工作，但“仅内屏 / 接 HDMI × 锁屏 / 桌面 × AC / 电池”全矩阵多轮电源键短按、整晚合盖功耗（Deep Idle/S0ix）及 DarkWake 仍需继续实机采集验收。
+- **长睡眠与 S0ix（仍待分段验收）**：`WhateverXe 0.8.3-air14` 已集成 `restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT` 及本机退场/热插拔保护；`2027-01-01` 已补充 Darwin 专用 `SSDT-AIR14-GUAM`（跳过原厂 `AWAC` CMOS 读取以恢复 `\RPL1()`），并实机加载上游 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`。整晚合盖功耗（Deep Idle/S0ix）、DarkWake 及“仅内屏 / 接 HDMI × 锁屏 / 桌面 × AC / 电池”全矩阵仍需继续实机采集验收。[2027-01-01 更新](status-2027-01-01.md)
 - **USB-C DP Alt Mode / 雷电**：普通 USB 扩展坞设备可枚举，USB-C 视频输出与 Thunderbolt NHI 热插拔尚未解决。
 
 ## 外设与系统稳定性
 
-- **隔空投送与蓝牙**。AX211 空投已在 25G332 完成一次发送和一次接收。长时间运行、较大文件、多轮长睡眠后的回连和 A2DP/HFP 音频并发仍待验证。旧版 `IntelBTUnified` 可作为独立蓝牙回退配置。[实机记录](status-2026-11-26.md)
+- **隔空投送与蓝牙**。AX211 空投已在 25G332 完成一次发送和一次接收。`2027-01-01` 已升级至 `ForbiddenItlwm 0.8.0-alpha.2` 与 `BTLEAdvFixup 0.9.15`；AirPods Pro 双设备同时连接时偶发断续/无声，属于多点切换与射频共存问题。长时间运行、较大文件、多轮长睡眠后的回连和 A2DP/HFP 音频并发仍待验证。旧版 `IntelBTUnified` 可作为独立蓝牙回退配置。[2027-01-01 更新](status-2027-01-01.md) · [实机记录](status-2026-11-26.md)
+- **触控板 GPIO 中断模式**。已由 polling 切换至 GPIO 中断模式（`VoodooGPIOTigerLakeLP`、`gpioPin=81`、`gpioIRQ=8`），重启后实测正常；经过多次长睡眠唤醒后的持久稳定性仍待继续观察。[来源与补丁](../sources/VoodooI2C-Air14)
 - **音频**。内置数字麦克风和 3.5 mm 耳麦已实测可录音。内置扬声器、长睡眠后的录音和不同采样率仍待验证。[音频记录](status-2026-11-27.md)
 - **原生长时间日志写盘压力**：若系统存在遗留诊断过滤或高频 `SkyLight` Signpost 持久化，叠加双屏高刷可能引发 `logd` watchdog 超时；见 [构建与配置](setup.md#系统日志写盘降载logd-watchdog-防护) 关闭持久化并清理旧测试守护进程。
 - **原生 UVC 摄像头**：常规预览、应用访问和 90 秒持续原始帧采集已验证；IR 红外摄像头与长时间通话未验证。

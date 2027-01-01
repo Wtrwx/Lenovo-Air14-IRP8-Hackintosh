@@ -37,18 +37,19 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 
 | 功能 | 状态 |
 | --- | --- |
-| 内置盘 OpenCore 启动、默认 macOS | 已验证（含 ESP FAT32 清理/校验与修复记录） |
+| 内置盘 OpenCore 启动、默认 macOS | 已验证静音快速启动（`Timeout=3`、`Target=0`、无 `-v`），并记录 ESP FAT32 LFN 修复与 `fsck_msdos -n` 校验要点。[2027-01-01 更新](docs/status-2027-01-01.md) |
+| CPU 型号显示 | 已验证：`Intel Core i5-1340P`（`ProcessorType=3842` + `RestrictEvents`） |
 | 显卡核心（Air14 R4 + VDEnc + `Graphics v0.4.6`） | 已从内置 EFI 启动并确认内屏恢复 120 Hz。保留 Air14 的 eDP、睡眠恢复和 RCS/CCS 复位适配。长周期 GPU 队列挂起仍在追踪 |
 | 背光调节 | 已验证，使用 `SSDT-AIR-PNLF` 与匹配的面板配置 |
 | 内屏 120Hz & HiDPI | 已验证：`1440 × 900 HiDPI @ 120Hz`（`0.8.3` OpRegion Mailbox 5 原生识别面板 EDID） |
 | 机身 HDMI 输出 & HiDPI | 已实测 `3840 × 2160`（UI `1920 × 1080 HiDPI @ 144Hz`）与内屏 `120Hz` 同屏工作；已修复显示模式过多导致的设置卡死与 HiDPI 碰撞 |
 | H.264 硬件编码 / 解码 | 原生低延迟硬编已通过 720p 60 帧与 1728×1080 24 帧验证，均输出 P 帧。标准硬编和硬解已有此前实机记录 |
 | AV1 硬件解码 | 独立 `air14-av1` 在本机通过 8-bit 和 4K 10-bit 样片验证。Chromium 接入补丁的完整浏览器测试待完成。[构建与使用](sources/Air14Video) |
-| Wi-Fi / 蓝牙 | 12 月 5 日发布包使用 `ForbiddenItlwm 0.7.0-alpha.4`、`IntelBluetoothFirmware 2.5.3`、`BlueToolFixup 2.7.3` 和 `BTLEAdvFixup 0.9.8`；试装版待验证耳机与长睡眠回连 |
+| Wi-Fi / 蓝牙 | 当前配置模板使用 `ForbiddenItlwm 0.8.0-alpha.2`、`BTLEAdvFixup 0.9.15`、`IntelBluetoothFirmware 2.5.4` 与 `BlueToolFixup 2.7.3`，已在内置盘重启后确认加载且 `en0` 可用；AirPods 双设备并发与长睡眠回连继续观察 |
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
 | 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`）。标准、养护、快充已在独立试装版通过固件回读。[电池试装](docs/air14-power.md) |
-| 触控板 | 移动、按压左键、轻点、双指滚动、右下角右键可用（`VoodooI2C` polling） |
-| 开合盖与睡眠唤醒 | 集成 `WhateverXe 0.8.3` 唤醒内存与显示恢复机制并实测常规使用；长睡眠 S0ix / DarkWake 全场景仍在验证 |
+| 触控板 | 已验证 `SYNA2BA6` GPIO 中断模式（`VoodooGPIOTigerLakeLP`、`gpioPin=81`、`gpioIRQ=8`、`I2C1` 未绑定）；保留 polling SSDT 与注入器作为回退 |
+| 开合盖与睡眠唤醒 | 集成 `WhateverXe 0.8.3` 唤醒恢复与 `SSDT-AIR14-GUAM`（Darwin 唤醒 `RPL1` 恢复），本机已加载 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`；整晚 S0ix / DarkWake 全场景仍在验证 |
 | 摄像头 | 原生 UVC 实际预览、应用访问和 90 秒持续采集已验证；IR 红外与通话长期压测待补 |
 | USB-C DP Alt Mode 视频输出 | 未解决；与普通 USB、Thunderbolt 分别验证 |
 | 麦克风 | 内置 Intel SST 数字麦克风与 3.5 mm 耳麦均已实测录音。[音频配置](docs/efi-release.md#启用麦克风) · [实机记录](docs/status-2026-11-27.md) |
@@ -57,14 +58,15 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 | Thunderbolt | 普通 USB 扩展坞设备可枚举；NHI、热插拔和雷电设备未验证 |
 | Apple 账户 | 系统设置登录与 iCloud 账户保存已验证；App Store 下载及 Siri 待验 |
 
-本轮隔空投送和 EFI 发布记录，以及此前图形与外设进展。[2026-11-26 更新](docs/status-2026-11-26.md) · [2026-11-25 更新](docs/status-2026-11-25.md) · [已知问题](docs/known-issues.md)
+本轮触控板 GPIO 中断、无线升级、CPU 名称显示、GUAM 唤醒修复与静音快速启动记录，以及此前隔空投送、图形与外设进展。[2027-01-01 更新](docs/status-2027-01-01.md) · [2026-11-26 更新](docs/status-2026-11-26.md) · [2026-11-25 更新](docs/status-2026-11-25.md) · [已知问题](docs/known-issues.md)
 
 ## 仓库内容
 
 - 提供与本次 EFI 对应的 Air14 R4、VDEnc 移植、`AppleIntelTGLCompat 0.8.1` 源码和回归测试。[WhateverXe 源码](sources/WhateverXe)
 - [sources/Air14Video](sources/Air14Video) 提供独立 AV1 硬解工具、Chromium 接入补丁以及 VP9 解码和低延迟 H.264 编码的实验源码。
 - [sources/SMCProcessor](sources/SMCProcessor)：保留 VirtualSMC 的 Raptor Lake-P 温度插件源码、构建方式和能力边界。
-- [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板（`SSDT-AIR-I2CP`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
+- [sources/VoodooI2C-Air14](sources/VoodooI2C-Air14)：`SYNA2BA6` GPIO 中断模式所用的上游提交基线、`VoodooGPIOIntel::start()` 遗留中断清理补丁及 `I2C0` 匹配收窄说明。
+- [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板 GPIO 中断（`SSDT-AIR-I2C`）及 polling 回退（`SSDT-AIR-I2CP`）、唤醒 PL1 修复（`SSDT-AIR14-GUAM`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
 - [config](config)：OpenCore 配置片段与 I2C 匹配注入器的 Info.plist。
 - [IntelSSTDMIC 适配](sources/IntelSSTDMIC) 提供内置数字麦克风修复补丁与构建说明。
 - [tools/patch_tgl_vadriver_h264.py](tools/patch_tgl_vadriver_h264.py)：针对 `WhateverXe-Graphics v0.4.4` 的 `AppleIntelTGLGraphicsVADriver.bundle` 修补脚本，支持保留低延迟 `0x400` 拦截的同时修复标准 H.264 硬件编码（`MEDIA_SURFACE_STATE.DW2`），或一键生成纯软件回退包。

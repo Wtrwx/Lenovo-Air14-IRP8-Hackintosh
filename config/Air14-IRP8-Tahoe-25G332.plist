@@ -48,11 +48,11 @@
 			</dict>
 			<dict>
 				<key>Comment</key>
-				<string>Air14 SYNA2BA6 resources; Darwin polling trial</string>
+				<string>Air14 SYNA2BA6 Darwin GPIO interrupt mode (clears SRXO RXRAW1 + exposes SBFG)</string>
 				<key>Enabled</key>
 				<true/>
 				<key>Path</key>
-				<string>SSDT-AIR-I2CP.aml</string>
+				<string>SSDT-AIR-I2C.aml</string>
 			</dict>
 			<dict>
 				<key>Comment</key>
@@ -70,6 +70,14 @@
 				<key>Path</key>
 				<string>SSDT-BKEY.aml</string>
 			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>Air14 Darwin GUAM wake fix (skip AWAC SystemCMOS read so RPL1 restores PL1)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Path</key>
+				<string>SSDT-AIR14-GUAM.aml</string>
+			</dict>
 		</array>
 		<key>Delete</key>
 		<array/>
@@ -81,7 +89,7 @@
 				<key>BaseSkip</key>
 				<integer>0</integer>
 				<key>Comment</key>
-				<string>Only Air14 TPD0 _CRS to XCRS; Darwin-only polling SSDT</string>
+				<string>Only Air14 TPD0 _CRS to XCRS; Darwin-only GPIO interrupt SSDT</string>
 				<key>Count</key>
 				<integer>1</integer>
 				<key>Enabled</key>
@@ -197,6 +205,46 @@
 				RFNEVA==
 				</data>
 			</dict>
+			<dict>
+				<key>Base</key>
+				<string></string>
+				<key>BaseSkip</key>
+				<integer>0</integer>
+				<key>Comment</key>
+				<string>Air14 DSDT Method (GUAM, 1, Serialized) to XUAM for Darwin wake PL1 fix</string>
+				<key>Count</key>
+				<integer>1</integer>
+				<key>Enabled</key>
+				<true/>
+				<key>Find</key>
+				<data>
+				R1VBTQk=
+				</data>
+				<key>Limit</key>
+				<integer>0</integer>
+				<key>Mask</key>
+				<data>
+				</data>
+				<key>OemTableId</key>
+				<data>
+				Q0ItMDEgICA=
+				</data>
+				<key>Replace</key>
+				<data>
+				WFVBTQk=
+				</data>
+				<key>ReplaceMask</key>
+				<data>
+				</data>
+				<key>Skip</key>
+				<integer>0</integer>
+				<key>TableLength</key>
+				<integer>534803</integer>
+				<key>TableSignature</key>
+				<data>
+				RFNEVA==
+				</data>
+			</dict>
 		</array>
 		<key>Quirks</key>
 		<dict>
@@ -281,13 +329,6 @@
 	<dict>
 		<key>Add</key>
 		<dict>
-			<key>PciRoot(0x0)/Pci(0x15,0x0)</key>
-			<dict>
-				<key>force-polling</key>
-				<data>
-				AQAAAA==
-				</data>
-			</dict>
 			<key>PciRoot(0x0)/Pci(0x1F,0x3)</key>
 			<dict>
 				<key>layout-id</key>
@@ -671,7 +712,7 @@
 				<key>Comment</key>
 				<string>Air14 exact 51E8; release 2.9.1 Lake D0 class; PM cap verified at 0x80</string>
 				<key>Enabled</key>
-				<true/>
+				<false/>
 				<key>ExecutablePath</key>
 				<string></string>
 				<key>MaxKernel</key>
@@ -811,7 +852,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>BTLEAdvFixup-0.9.12-Tahoe.kext</string>
+				<string>BTLEAdvFixup-0.9.15-Tahoe.kext</string>
 				<key>Comment</key>
 				<string>Air14 AirDrop Tahoe</string>
 				<key>Enabled</key>
@@ -829,7 +870,7 @@
 				<key>Arch</key>
 				<string>x86_64</string>
 				<key>BundlePath</key>
-				<string>ForbiddenItlwm-0.7.0-beta.3-Tahoe.kext</string>
+				<string>ForbiddenItlwm-0.8.0-alpha.2-Tahoe.kext</string>
 				<key>Comment</key>
 				<string>Air14 AirDrop Tahoe</string>
 				<key>Enabled</key>
@@ -1018,12 +1059,12 @@
 			<key>TakeoffDelay</key>
 			<integer>0</integer>
 			<key>Timeout</key>
-			<integer>2</integer>
+			<integer>3</integer>
 		</dict>
 		<key>Debug</key>
 		<dict>
 			<key>AppleDebug</key>
-			<true/>
+			<false/>
 			<key>ApplePanic</key>
 			<true/>
 			<key>DisableWatchDog</key>
@@ -1031,13 +1072,13 @@
 			<key>DisplayDelay</key>
 			<integer>0</integer>
 			<key>DisplayLevel</key>
-			<integer>2147483650</integer>
+			<integer>0</integer>
 			<key>LogModules</key>
 			<string>*</string>
 			<key>SysReport</key>
 			<false/>
 			<key>Target</key>
-			<integer>3</integer>
+			<integer>0</integer>
 		</dict>
 		<key>Entries</key>
 		<array/>
@@ -1111,8 +1152,12 @@
 		<dict>
 			<key>4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102</key>
 			<dict>
+				<key>revcpu</key>
+				<integer>1</integer>
+				<key>revcpuname</key>
+				<string>Intel Core i5-1340P</string>
 				<key>revpatch</key>
-				<string>sbvmm</string>
+				<string>cpuname,sbvmm</string>
 			</dict>
 			<key>7C436110-AB2A-4BBB-A880-FE41995C9F82</key>
 			<dict>
@@ -1138,6 +1183,12 @@
 		</dict>
 		<key>Delete</key>
 		<dict>
+			<key>4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102</key>
+			<array>
+				<string>revpatch</string>
+				<string>revcpu</string>
+				<string>revcpuname</string>
+			</array>
 			<key>7C436110-AB2A-4BBB-A880-FE41995C9F82</key>
 			<array>
 				<string>boot-args</string>
@@ -1168,7 +1219,7 @@
 			<key>MaxBIOSVersion</key>
 			<false/>
 			<key>ProcessorType</key>
-			<integer>0</integer>
+			<integer>3842</integer>
 			<key>ROM</key>
 			<data>
 			AAAAAAAA

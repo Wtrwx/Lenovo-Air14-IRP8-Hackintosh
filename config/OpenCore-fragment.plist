@@ -8,11 +8,11 @@
 		<array>
 			<dict>
 				<key>Comment</key>
-				<string>Air14 SYNA2BA6 resources; Darwin polling trial</string>
+				<string>Air14 SYNA2BA6 Darwin GPIO interrupt mode (clears SRXO RXRAW1 + exposes SBFG)</string>
 				<key>Enabled</key>
 				<true/>
 				<key>Path</key>
-				<string>SSDT-AIR-I2CP.aml</string>
+				<string>SSDT-AIR-I2C.aml</string>
 			</dict>
 			<dict>
 				<key>Comment</key>
@@ -21,6 +21,14 @@
 				<true/>
 				<key>Path</key>
 				<string>SSDT-AIR-PNLF.aml</string>
+			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>Air14 Darwin GUAM wake fix (skip AWAC SystemCMOS read so RPL1 restores PL1)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Path</key>
+				<string>SSDT-AIR14-GUAM.aml</string>
 			</dict>
 		</array>
 		<key>Patch</key>
@@ -31,7 +39,7 @@
 				<key>BaseSkip</key>
 				<integer>0</integer>
 				<key>Comment</key>
-				<string>Only Air14 TPD0 _CRS to XCRS; Darwin-only polling SSDT</string>
+				<string>Only Air14 TPD0 _CRS to XCRS; Darwin-only GPIO interrupt SSDT</string>
 				<key>Count</key>
 				<integer>1</integer>
 				<key>Enabled</key>
@@ -67,19 +75,52 @@
 				RFNEVA==
 				</data>
 			</dict>
+			<dict>
+				<key>Base</key>
+				<string></string>
+				<key>BaseSkip</key>
+				<integer>0</integer>
+				<key>Comment</key>
+				<string>Air14 DSDT Method (GUAM, 1, Serialized) to XUAM for Darwin wake PL1 fix</string>
+				<key>Count</key>
+				<integer>1</integer>
+				<key>Enabled</key>
+				<true/>
+				<key>Find</key>
+				<data>
+				R1VBTQk=
+				</data>
+				<key>Limit</key>
+				<integer>0</integer>
+				<key>Mask</key>
+				<data>
+				</data>
+				<key>OemTableId</key>
+				<data>
+				Q0ItMDEgICA=
+				</data>
+				<key>Replace</key>
+				<data>
+				WFVBTQk=
+				</data>
+				<key>ReplaceMask</key>
+				<data>
+				</data>
+				<key>Skip</key>
+				<integer>0</integer>
+				<key>TableLength</key>
+				<integer>534803</integer>
+				<key>TableSignature</key>
+				<data>
+				RFNEVA==
+				</data>
+			</dict>
 		</array>
 	</dict>
 	<key>DeviceProperties</key>
 	<dict>
 		<key>Add</key>
 		<dict>
-			<key>PciRoot(0x0)/Pci(0x15,0x0)</key>
-			<dict>
-				<key>force-polling</key>
-				<data>
-				AQAAAA==
-				</data>
-			</dict>
 			<key>PciRoot(0x0)/Pci(0x2,0x0)</key>
 			<dict>
 				<key>framebuffer-patch-enable</key>
@@ -97,11 +138,37 @@
 	<dict>
 		<key>Add</key>
 		<dict>
+			<key>4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102</key>
+			<dict>
+				<key>revcpu</key>
+				<integer>1</integer>
+				<key>revcpuname</key>
+				<string>Intel Core i5-1340P</string>
+				<key>revpatch</key>
+				<string>cpuname,sbvmm</string>
+			</dict>
 			<key>7C436110-AB2A-4BBB-A880-FE41995C9F82</key>
 			<dict>
 				<key>boot-args</key>
 				<string>ctrsmt=full -allow3d -disablegfxfirmware -igfxdvmt -wex-edp-hdmi-only</string>
 			</dict>
+		</dict>
+		<key>Delete</key>
+		<dict>
+			<key>4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102</key>
+			<array>
+				<string>revpatch</string>
+				<string>revcpu</string>
+				<string>revcpuname</string>
+			</array>
+		</dict>
+	</dict>
+	<key>PlatformInfo</key>
+	<dict>
+		<key>Generic</key>
+		<dict>
+			<key>ProcessorType</key>
+			<integer>3842</integer>
 		</dict>
 	</dict>
 	<key>UEFI</key>
