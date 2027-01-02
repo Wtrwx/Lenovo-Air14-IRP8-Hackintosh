@@ -6,7 +6,7 @@
 - **原生低延迟 H.264 编码**已在新版 EFI 搭配 Graphics `v0.4.6` 通过短程硬编码测试。长时间 UU 会话和 HEVC 硬编仍待验证。
 - **Metal 内存增长（已显著缓解）**：`WhateverXe-Graphics v0.4.4`（`#47` 修复）部署后，常规桌面下 `WindowServer` 内存占用已稳定在 ~`190 MB` 级，但长期高压测与更多应用组合仍需继续观测。
 - **渲染队列偶发挂起**。旧版出现过 GPU 复位返回后桌面持续卡顿。[A14RQ01 预览版](efi-release.md#a14rq01) 调整超时恢复、重放位置和引用计数。新版已通过离线回放和内屏启动短测，尚未在真机复现相同挂起并验证恢复。首次挂起的原因仍在排查，双屏热插拔及长时间稳定性待验证。
-- **AV1 与 VP9**。独立 AV1 工具已在本机完成 8-bit 与 4K 10-bit 硬解。Chrome 和 B 站完整接入待验证。VP9 Profile 0/2 在独立测试中已通过硬解，应用集成与 VP9 硬编码仍待完成。[视频源码与使用说明](../sources/Air14Video)
+- **全格式硬解（AV1 与 VP8 已系统级接入）**：截至 `2027-01-02`，本机已通过 `AppleIntelTGLGraphicsMTLDriver`（`impostor.dylib` 弱链接 `Air14CodecLdr`）+ `Air14AV1.bundle` + `XeVPx.bundle`（`xevpx-vp8-only-iokit-guard.patch`）实现系统级 `H.264 / HEVC 8&10-bit / VP9 P0&P2 / AV1 8&10-bit / VP8 8-bit` VideoToolbox 硬解，并保留原生 Apple GVA VP9；`postflight.py` **7/7** 均 `12/12` 逐帧一致，VP8 `640x360` 样片 **`8/8`** MFX 硬解一致，无新增崩溃或 GPU 复位。后续仍需补测浏览器/播放器长时间播放稳定性，以及 HEVC / VP9 / AV1 硬编码。[2027-01-02 更新](status-2027-01-02.md) · [视频源码与使用说明](../sources/Air14Video)
 - **`XeCompilerAdapter` 计算管线（`WhateverXe#406`，已提供修补脚本）**：`WhateverXe-Graphics v0.4.6` 原版 `adapter.dylib` 会拒绝带 `maxTotalThreadsPerThreadgroup` 的 compute pipeline，引发 `Spotlight`/`mediaanalysisd` 编译失败、`renderbox precondition failure` 及图标白屏卡顿。经 `tools/patch_xe_compiler_adapter.py` 修补并配合本地 `AMFIAnchor` 签名后，实测 `maxTotal=0/64/1024` 与 64/64 GPU dispatch 正常、换包后上述编译失败降为 `0`。**风险提示（`WhateverXe#273`）**：上游曾报告在 Raptor Lake `8086:A7A0` 放行 `mediaanalysisd` compute pipeline 可能诱发周期性 `hardwareErrorEvent` GPU 挂起，需保留原版备份并持续观测。此外，系统设置中的 3D 头像/拟我表情选择器（`AvatarPickerMemojiPicker`）使用 VFX Render Pipeline，仍会触发 `(Metal) Compiler failed to build request`，与 `#406` 属不同路径。[2027-01-02 更新](status-2027-01-02.md)
 
 ## 外接显示与睡眠

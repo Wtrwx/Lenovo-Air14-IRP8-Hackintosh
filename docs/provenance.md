@@ -62,5 +62,6 @@ ACPI 中的 PNLF、GPIO/polling 触控板、GUAM 唤醒、`_Q36` `SystemCMOS` �
 - **`ACPI/SSDT-AIR14-Q36.dsl`**：针对 Lenovo Air14 IRP8 DSDT 的 Darwin 专用方法覆盖，与严格限定的单次 `_Q36 → XQ36` 重命名配合消除 `SystemCMOS` `AE_NOT_EXIST`。[实机记录](status-2027-01-02.md)
 - **`tools/patch_xe_compiler_adapter.py`**：参考上游 `WhateverXe#406` 与 `AbyanDimas/HPCamFix` 的 68 字节 `_xe_serialized_state` 校验补丁思路，按本仓库 BSD-3-Clause 许可仅以 Python 脚本形式提供。公开仓库不包含 `WhateverXe-Graphics` / Apple 二进制载荷、本地 `AMFIAnchor` 信任锚 kext、签名证书或任何私钥。
 - **S0ix 遥测参数**：本机在上游 `S0ixStandby 0.13.1` 下实测附加 `-s0ixishpm s0ixishdelay=240 -s0ixpmtdump`，公开配置模板不默认附加实验性 `-s0ix*` 启动参数。
+- **`sources/Air14Video/autoload/` 与 `tools/patch_tgl_mtldriver_codec_loader.py`**：按本仓库 BSD-3-Clause 许可提供 `air14_codec_loader.c`、`air14_av1_autoload.c`、`Air14AV1.Info.plist` 及 `impostor.dylib` `LC_LOAD_WEAK_DYLIB` 修补脚本。其中 `xevpx-vp8-only-iokit-guard.patch` 针对上游 [AbyanDimas/XeVPx](https://github.com/AbyanDimas/XeVPx)（提交 `1d3d830fc3cf69b74a56d5bcccdfc9885ff63d09`，MIT License）；另曾评估 [AbyanDimas/XeAV1](https://github.com/AbyanDimas/XeAV1)（提交 `2df1cc8aac4d659af03c23b410b4b843a4c54918`），因实机逐帧比对存在偏差未采用，改由本仓库 `dav1d 1.5.1 + Intel AVP` 方案提供 AV1 硬解。公开仓库不包含任何 Apple 二进制载荷、第三方编译产物、签名证书、私钥或本地 `AMFIAnchor` 信任锚 kext。
 
 `sources/SMCProcessor` 基于 Acidanthera VirtualSMC 1.3.8 的 SMCProcessor 和公开 SDK，保留原许可、版权及上游文件校验值，仅启用 Intel family 6 model BA 的 DTS 温度路径。

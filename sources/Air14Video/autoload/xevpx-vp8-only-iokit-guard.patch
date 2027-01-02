@@ -1,0 +1,70 @@
+diff --git a/Src/xe_vpx_register.cpp b/Src/xe_vpx_register.cpp
+index 792430a..3c1f66e 100644
+--- a/Src/xe_vpx_register.cpp
++++ b/Src/xe_vpx_register.cpp
+@@ -1,5 +1,6 @@
+ #include "xe_vpx_vt.h"
+ 
++#include <IOKit/IOKitLib.h>
+ #include <atomic>
+ #include <dlfcn.h>
+ #include <mach-o/dyld.h>
+@@ -26,6 +27,44 @@ bool isDisabledByEnvironment() {
+     return false;
+ }
+ 
++bool hasNativeGvaVp9() {
++    io_iterator_t iter = IO_OBJECT_NULL;
++    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iter) != KERN_SUCCESS ||
++        iter == IO_OBJECT_NULL) {
++        return false;
++    }
++
++    bool found = false;
++    io_service_t svc = IO_OBJECT_NULL;
++    while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
++        CFTypeRef prop = IORegistryEntryCreateCFProperty(svc, CFSTR("IOGVAVP9Decode"), kCFAllocatorDefault, 0);
++        if (prop) {
++            CFTypeID tid = CFGetTypeID(prop);
++            if (tid == CFStringGetTypeID()) {
++                char buf[32] = {};
++                if (CFStringGetCString((CFStringRef)prop, buf, sizeof(buf), kCFStringEncodingUTF8) &&
++                    buf[0] != '\0' && strcmp(buf, "0") != 0) {
++                    found = true;
++                }
++            } else if (tid == CFNumberGetTypeID()) {
++                int64_t val = 0;
++                if (CFNumberGetValue((CFNumberRef)prop, kCFNumberSInt64Type, &val) && val != 0) {
++                    found = true;
++                }
++            } else if (tid == CFBooleanGetTypeID()) {
++                if (CFBooleanGetValue((CFBooleanRef)prop)) {
++                    found = true;
++                }
++            }
++            CFRelease(prop);
++        }
++        IOObjectRelease(svc);
++        if (found) break;
++    }
++    IOObjectRelease(iter);
++    return found;
++}
++
+ void tryRegisterNow() {
+     if (g_registered.load(std::memory_order_acquire)) return;
+ 
+@@ -59,7 +98,12 @@ void tryRegisterNow() {
+         return st;
+     };
+ 
+-    OSStatus st_vp9 = registerCodec('vp09', CFSTR("XeVPx HCP Hardware Decoder"), CFSTR("com.abyan.XeVPx.vp09"));
++    OSStatus st_vp9 = noErr;
++    const char *forceVp9Env = getenv("XEVPX_FORCE_VP9");
++    const bool forceVp9 = forceVp9Env && forceVp9Env[0] == '1' && forceVp9Env[1] == '\0';
++    if (forceVp9 || !hasNativeGvaVp9()) {
++        st_vp9 = registerCodec('vp09', CFSTR("XeVPx HCP Hardware Decoder"), CFSTR("com.abyan.XeVPx.vp09"));
++    }
+     OSStatus st_vp8 = registerCodec('vp08', CFSTR("XeVPx MFX VP8 Hardware Decoder"), CFSTR("com.abyan.XeVPx.vp08"));
+ 
+     if (st_vp9 != noErr || st_vp8 != noErr) {

@@ -44,7 +44,7 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 | 内屏 120Hz & HiDPI | 已验证：`1440 × 900 HiDPI @ 120Hz`（`0.8.3` OpRegion Mailbox 5 原生识别面板 EDID） |
 | 机身 HDMI 输出 & HiDPI | 已实测 `3840 × 2160`（UI `1920 × 1080 HiDPI @ 144Hz`）与内屏 `120Hz` 同屏工作；已修复显示模式过多导致的设置卡死与 HiDPI 碰撞 |
 | H.264 硬件编码 / 解码 | 原生低延迟硬编已通过 720p 60 帧与 1728×1080 24 帧验证，均输出 P 帧。标准硬编和硬解已有此前实机记录 |
-| AV1 硬件解码 | 独立 `air14-av1` 在本机通过 8-bit 和 4K 10-bit 样片验证。Chromium 接入补丁的完整浏览器测试待完成。[构建与使用](sources/Air14Video) |
+| AV1 / VP9 / VP8 硬件解码 | 已实现系统级 VideoToolbox 全格式硬解（`8086:A7A0` Tahoe `25G332`）：原生保留 H.264、HEVC 8/10-bit 与 VP9 P0/P2，`Air14AV1.bundle`（AV1 8/10-bit `12/12`）与 `XeVPx.bundle`（VP8 `8/8` MFX）通过 `Air14CodecLdr` 自动注册，无需手动 `dlopen`；浏览器长时播放压测与 HEVC/VP9/AV1 硬编仍待补齐。[构建与使用](sources/Air14Video) · [2027-01-02 更新](docs/status-2027-01-02.md) |
 | Wi-Fi / 蓝牙 | 当前配置模板使用 `ForbiddenItlwm 0.8.0-alpha.2`、`BTLEAdvFixup 0.9.15`、`IntelBluetoothFirmware 2.5.4` 与 `BlueToolFixup 2.7.3`，已在内置盘重启后确认加载且 `en0` 可用；AirPods 双设备并发与长睡眠回连继续观察 |
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
 | 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`）。标准、养护、快充已在独立试装版通过固件回读。[电池试装](docs/air14-power.md) |
@@ -63,12 +63,13 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 ## 仓库内容
 
 - 提供与本次 EFI 对应的 Air14 R4、VDEnc 移植、`AppleIntelTGLCompat 0.8.1` 源码和回归测试。[WhateverXe 源码](sources/WhateverXe)
-- [sources/Air14Video](sources/Air14Video) 提供独立 AV1 硬解工具、Chromium 接入补丁以及 VP9 解码和低延迟 H.264 编码的实验源码。
+- [sources/Air14Video](sources/Air14Video) 提供独立 AV1 硬解工具、系统级自动加载 shim 与 `XeVPx` IOKit VP8-only 补丁（`autoload/`）、Chromium 接入补丁以及 VP9 解码和低延迟 H.264 编码的实验源码。
 - [sources/SMCProcessor](sources/SMCProcessor)：保留 VirtualSMC 的 Raptor Lake-P 温度插件源码、构建方式和能力边界。
 - [sources/VoodooI2C-Air14](sources/VoodooI2C-Air14)：`SYNA2BA6` GPIO 中断模式所用的上游提交基线、`VoodooGPIOIntel::start()` 遗留中断清理补丁及 `I2C0` 匹配收窄说明。
 - [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板 GPIO 中断（`SSDT-AIR-I2C`）及 polling 回退（`SSDT-AIR-I2CP`）、唤醒 PL1 修复（`SSDT-AIR14-GUAM`）、`H_EC._Q36` `SystemCMOS` 修复（`SSDT-AIR14-Q36`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
 - [config](config)：OpenCore 配置片段与 I2C 匹配注入器的 Info.plist。
 - [IntelSSTDMIC 适配](sources/IntelSSTDMIC) 提供内置数字麦克风修复补丁与构建说明。
+- [tools/patch_tgl_mtldriver_codec_loader.py](tools/patch_tgl_mtldriver_codec_loader.py)：向原版 `AppleIntelTGLGraphicsMTLDriver.bundle/Contents/MacOS/impostor.dylib` 的 Mach-O header 零填充区注入 `LC_LOAD_WEAK_DYLIB @loader_path/Air14CodecLdr` 的可复现修补脚本，配合 `sources/Air14Video/autoload/` 实现系统级 AV1 + VP8 硬解自动注册（需本地 `AMFIAnchor` 信任锚签名）。
 - [tools/patch_xe_compiler_adapter.py](tools/patch_xe_compiler_adapter.py)：针对 `WhateverXe-Graphics v0.4.6` 的 `XeCompilerAdapter` `adapter.dylib` 可复现修补脚本（`WhateverXe#406`），放行 `maxTotalThreadsPerThreadgroup <= 1024` 等计算管线状态，修复 `Spotlight` / `mediaanalysisd` 编译失败与图标白屏卡顿（需用户本地 `AMFIAnchor` 信任锚签名）。
 - [tools/patch_tgl_vadriver_h264.py](tools/patch_tgl_vadriver_h264.py)：针对 `WhateverXe-Graphics v0.4.4` 的 `AppleIntelTGLGraphicsVADriver.bundle` 修补脚本，支持保留低延迟 `0x400` 拦截的同时修复标准 H.264 硬件编码（`MEDIA_SURFACE_STATE.DW2`），或一键生成纯软件回退包。
 - [tools/verify_vt_h264.mm](tools/verify_vt_h264.mm) / [tools/run_verify_vt_h264.py](tools/run_verify_vt_h264.py)：无外部依赖的 VideoToolbox H.264 编码画质（Y/U/V PSNR）、码率、Slice QP 解析与防挂起自检工具。
@@ -94,4 +95,4 @@ CPU/mock 测试通过表示源码契约检查通过，不能替代完整真机�
 
 使用 BSD-3-Clause 许可，见 [LICENSE.txt](LICENSE.txt)。WhateverXe 源码保留原项目的许可和版权，见其 [LICENSE.txt](sources/WhateverXe/LICENSE.txt)。第三方依赖各自遵循其原有许可。
 
-感谢 [WhateverXe](https://github.com/b00t0x/WhateverXe)、[WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics)、[IntelBTUnified](https://github.com/laguillo/IntelBTUnified)、[WhateverGreen](https://github.com/acidanthera/WhateverGreen)、[Lilu](https://github.com/acidanthera/Lilu)、[OpenCorePkg](https://github.com/acidanthera/OpenCorePkg)、[VirtualSMC](https://github.com/acidanthera/VirtualSMC)、[VoodooI2C](https://github.com/VoodooI2C/VoodooI2C) 及其贡献者。显卡适配的其他参考来源保留在 WhateverXe 的 README 中。
+感谢 [WhateverXe](https://github.com/b00t0x/WhateverXe)、[WhateverXe Graphics](https://github.com/b00t0x/WhateverXe-Graphics)、[XeVPx](https://github.com/AbyanDimas/XeVPx)、[IntelBTUnified](https://github.com/laguillo/IntelBTUnified)、[WhateverGreen](https://github.com/acidanthera/WhateverGreen)、[Lilu](https://github.com/acidanthera/Lilu)、[OpenCorePkg](https://github.com/acidanthera/OpenCorePkg)、[VirtualSMC](https://github.com/acidanthera/VirtualSMC)、[VoodooI2C](https://github.com/VoodooI2C/VoodooI2C) 及其贡献者。显卡适配的其他参考来源保留在 WhateverXe 的 README 中。

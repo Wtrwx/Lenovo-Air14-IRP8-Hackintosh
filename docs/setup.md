@@ -58,6 +58,49 @@ python3 tools/patch_xe_compiler_adapter.py \
 - **备份与缓存刷新**：替换 `/Library/GPUBundles/XeCompilerAdapter.bundle/Contents/MacOS/adapter.dylib` 前务必保留原版备份；安装后重启 `MTLCompilerService`、`Spotlight`、`iconservicesagent`、`mediaanalysisd`，必要时清理旧 `com.apple.Spotlight` Metal 缓存及 `/Library/Caches/com.apple.iconservices.store` 中换包前生成的占位缓存。
 - **风险提示（`WhateverXe#273`）**：上游曾报告在 Raptor Lake `8086:A7A0` 放行 `mediaanalysisd` compute pipeline 可能触发周期性 `hardwareErrorEvent` GPU 挂起，请持续观察 GPU 日志并随时准备回退原版。
 
+## 系统级全格式视频硬解自动加载（AV1 + VP8）
+
+在原生 H.264 / HEVC 8&10-bit / VP9 P0&P2 硬解的基础上，可使用 [`sources/Air14Video/autoload/`](../sources/Air14Video/autoload) 与 [`tools/patch_tgl_mtldriver_codec_loader.py`](../tools/patch_tgl_mtldriver_codec_loader.py) 为所有加载 Metal / VideoToolbox 的应用自动注册 AV1 Main 8/10-bit 与 VP8 8-bit 硬解：
+
+1. **构建统一弱加载器 `Air14CodecLdr`**（仅链接 `libSystem.B.dylib`，跳过 `WindowServer` / `MTLCompilerService` / `Spotlight` / `mediaanalysisd` 等系统进程）：
+
+   ```sh
+   clang -O2 -arch x86_64 -mmacosx-version-min=13.0 -Wall -Wextra -Werror \
+     -dynamiclib -install_name @loader_path/Air14CodecLdr -headerpad_max_install_names \
+     sources/Air14Video/autoload/air14_codec_loader.c -o ./build/Air14CodecLdr
+   ```
+
+2. **组装 `Air14AV1.bundle`**：使用由 `sources/Air14Video/build.py` 构建的 `libAir14AV1.dylib`，搭配 `sources/Air14Video/autoload/Air14AV1.Info.plist` 与以下构造注册入口：
+
+   ```sh
+   clang -O2 -arch x86_64 -mmacosx-version-min=13.0 -Wall -Wextra -Werror \
+     -bundle ./build/libAir14AV1.dylib \
+     sources/Air14Video/autoload/air14_av1_autoload.c \
+     -o ./build/Air14AV1.bundle/Contents/MacOS/Air14AV1
+   ```
+
+   （将 `libAir14AV1.dylib` 置于 `Contents/MacOS/` 并将 `Air14AV1.Info.plist` 复制为 `Contents/Info.plist`，确保 `@loader_path/libAir14AV1.dylib` 解析正确。）
+
+3. **构建打过 VP8-only IOKit 保护补丁的 `XeVPx.bundle`**：拉取 [AbyanDimas/XeVPx](https://github.com/AbyanDimas/XeVPx) 提交 `1d3d830fc3cf69b74a56d5bcccdfc9885ff63d09`，应用补丁后执行 `make all test`：
+
+   ```sh
+   git apply /path/to/repo/sources/Air14Video/autoload/xevpx-vp8-only-iokit-guard.patch
+   make all test
+   ```
+
+   补丁仅通过 IOKit 读取 `IOAccelerator` 的 `IOGVAVP9Decode` 属性（不调用 `VTIsHardwareDecodeSupported`，避免 `NSBundle` / `pthread_once` 递归锁崩溃），从而在原生已提供 VP9 时仅注册 `vp08`。
+
+4. **修补 `impostor.dylib` 并签名安装**：先用 `ditto --noqtn` 备份原版 `/Library/GPUBundles/AppleIntelTGLGraphicsMTLDriver.bundle`，再执行：
+
+   ```sh
+   python3 tools/patch_tgl_mtldriver_codec_loader.py \
+     --src /path/to/backup/AppleIntelTGLGraphicsMTLDriver.bundle/Contents/MacOS/impostor.dylib \
+     --dst ./build/impostor.dylib
+   ```
+
+   - **签名要求**：脚本输出**未签名**二进制；在 macOS Library Validation 下，需使用本地自建并经 `AMFIAnchor` 锚定的证书链自底向上签名 `Air14AV1.bundle`、`XeVPx.bundle` 与 `AppleIntelTGLGraphicsMTLDriver.bundle`（含其内部所有 Mach-O，且将 `Air14CodecLdr` 放入 `Contents/MacOS/`），随后原子替换到 `/Library/GPUBundles/` 并用 `codesign --verify --deep --strict` 核验。公开仓库不含任何 Apple 二进制、证书、私钥或本地信任锚 kext。
+   - **生效与回退**：安装前已在运行的浏览器或播放器需重启一次。如需临时禁用，可使用 boot-args `-air14codecoff`（总开关）、`-air14av1off`（仅关 AV1）、`-xevpxoff`（仅关 VP8），或创建 `/Library/GPUBundles/{Air14Codec,Air14AV1,XeVPx}.disabled`；如需彻底回退，用备份的原版 `AppleIntelTGLGraphicsMTLDriver.bundle` 覆盖并删除 `Air14AV1.bundle` / `XeVPx.bundle`。
+
 ## H.264 硬件编码修补与自检
 
 当前 EFI 搭配官方 Graphics `v0.4.6`，由 Air14 的 WhateverXe 提供原生低延迟 H.264 适配。以下 VADriver 修补命令适用于仍使用 Graphics `v0.4.4` 的旧 EFI。

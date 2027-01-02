@@ -28,3 +28,13 @@ python3 build.py --dav1d-archive /path/to/dav1d-1.5.1.tar.gz --output ./build
 - `chromium/air14-av1-chromium-158.patch` 提供 Chromium 158 的进程内接入。应用补丁后，在 GN 中将 `air14_av1_decoder_library` 指向构建出的 `libAir14AV1.dylib`，并构建 x64 非 component 版。单独的 VideoToolbox 会话已实测，完整浏览器与 B 站播放仍待验证。
 - `vp9/` 包含 Profile 0/2 的 Gen12 解码与数据转换代码。编译 `vp9_gen12.cpp` 使用 Intel media-driver 的 `mhw_vdbox_hcp_hwcmd_g12_X.h`。独立硬件测试已解码 4K 样片，应用接入与 VP9 编码待完成。
 - `h264/` 包含 VDEnc 低延迟命令生成与地址转换的实验代码。低延迟编码仍需跑通 VideoToolbox 输出。标准 H.264 硬件编码使用现有 VA 补丁。[H.264 修正](../../docs/setup.md#h264-硬件编码修补与自检)
+
+## 系统级自动加载（`autoload/`）
+
+为让所有加载 Metal / VideoToolbox 的应用无需手动 `dlopen` 即可启用 AV1（8/10-bit）与 VP8（8-bit）硬解，`autoload/` 提供以下源码与补丁：
+
+- `air14_codec_loader.c`：统一弱加载器 `Air14CodecLdr`（仅链接 `libSystem.B.dylib`），在 `VideoToolbox` 加载后按需 `dlopen` 同级 `Air14AV1.bundle` 与 `XeVPx.bundle`，并支持 `-air14codecoff` / `-air14av1off` / `-xevpxoff` 与 `.disabled` 开关。
+- `air14_av1_autoload.c`、`Air14AV1.Info.plist`：将 `libAir14AV1.dylib` 封装为自动注册的 `Air14AV1.bundle`。
+- `xevpx-vp8-only-iokit-guard.patch`：基于 `AbyanDimas/XeVPx`（`1d3d830`）的 VP8-only IOKit 补丁，通过 `IOGVAVP9Decode` 判断避免与原生 VP9 冲突及 `dyld` 期间递归锁崩溃。
+
+配合 [`../../tools/patch_tgl_mtldriver_codec_loader.py`](../../tools/patch_tgl_mtldriver_codec_loader.py) 与本地 `AMFIAnchor` 签名的完整步骤见 [构建与配置](../../docs/setup.md#系统级全格式视频硬解自动加载av1--vp8)，实机验收数据见 [2027-01-02 更新](../../docs/status-2027-01-02.md)。
