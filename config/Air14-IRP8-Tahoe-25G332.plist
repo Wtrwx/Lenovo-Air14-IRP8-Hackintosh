@@ -78,6 +78,14 @@
 				<key>Path</key>
 				<string>SSDT-AIR14-GUAM.aml</string>
 			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>Air14 Darwin H_EC._Q36 fix (skip AWAC SystemCMOS read to eliminate AE_NOT_EXIST)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Path</key>
+				<string>SSDT-AIR14-Q36.aml</string>
+			</dict>
 		</array>
 		<key>Delete</key>
 		<array/>
@@ -232,6 +240,46 @@
 				<key>Replace</key>
 				<data>
 				WFVBTQk=
+				</data>
+				<key>ReplaceMask</key>
+				<data>
+				</data>
+				<key>Skip</key>
+				<integer>0</integer>
+				<key>TableLength</key>
+				<integer>534803</integer>
+				<key>TableSignature</key>
+				<data>
+				RFNEVA==
+				</data>
+			</dict>
+			<dict>
+				<key>Base</key>
+				<string></string>
+				<key>BaseSkip</key>
+				<integer>0</integer>
+				<key>Comment</key>
+				<string>Air14 DSDT H_EC Method (_Q36, 0, NotSerialized) to XQ36 for Darwin SystemCMOS fix</string>
+				<key>Count</key>
+				<integer>1</integer>
+				<key>Enabled</key>
+				<true/>
+				<key>Find</key>
+				<data>
+				X1EzNgA=
+				</data>
+				<key>Limit</key>
+				<integer>0</integer>
+				<key>Mask</key>
+				<data>
+				</data>
+				<key>OemTableId</key>
+				<data>
+				Q0ItMDEgICA=
+				</data>
+				<key>Replace</key>
+				<data>
+				WFEzNgA=
 				</data>
 				<key>ReplaceMask</key>
 				<data>

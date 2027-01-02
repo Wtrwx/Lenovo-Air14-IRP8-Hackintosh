@@ -39,7 +39,7 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 | --- | --- |
 | 内置盘 OpenCore 启动、默认 macOS | 已验证静音快速启动（`Timeout=3`、`Target=0`、无 `-v`），并记录 ESP FAT32 LFN 修复与 `fsck_msdos -n` 校验要点。[2027-01-01 更新](docs/status-2027-01-01.md) |
 | CPU 型号显示 | 已验证：`Intel Core i5-1340P`（`ProcessorType=3842` + `RestrictEvents`） |
-| 显卡核心（Air14 R4 + VDEnc + `Graphics v0.4.6`） | 已从内置 EFI 启动并确认内屏恢复 120 Hz。保留 Air14 的 eDP、睡眠恢复和 RCS/CCS 复位适配。长周期 GPU 队列挂起仍在追踪 |
+| 显卡核心（Air14 R4 + VDEnc + `Graphics v0.4.6`） | 已从内置 EFI 启动并确认内屏恢复 120 Hz。保留 Air14 的 eDP、睡眠恢复和 RCS/CCS 复位适配；已补充 `XeCompilerAdapter` `#406` 计算管线修补脚本（含 `#273` 风险提示）。长周期 GPU 队列挂起仍在追踪 |
 | 背光调节 | 已验证，使用 `SSDT-AIR-PNLF` 与匹配的面板配置 |
 | 内屏 120Hz & HiDPI | 已验证：`1440 × 900 HiDPI @ 120Hz`（`0.8.3` OpRegion Mailbox 5 原生识别面板 EDID） |
 | 机身 HDMI 输出 & HiDPI | 已实测 `3840 × 2160`（UI `1920 × 1080 HiDPI @ 144Hz`）与内屏 `120Hz` 同屏工作；已修复显示模式过多导致的设置卡死与 HiDPI 碰撞 |
@@ -49,7 +49,7 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 | 隔空投送 | 内置 EFI 启动后，macOS 日志记录发送和接收各成功一次 |
 | 电池 | 电量与充电器拔插状态切换已验证（`ECEnabler` + `SMCBatteryManager`）。标准、养护、快充已在独立试装版通过固件回读。[电池试装](docs/air14-power.md) |
 | 触控板 | 已验证 `SYNA2BA6` GPIO 中断模式（`VoodooGPIOTigerLakeLP`、`gpioPin=81`、`gpioIRQ=8`、`I2C1` 未绑定）；保留 polling SSDT 与注入器作为回退 |
-| 开合盖与睡眠唤醒 | 集成 `WhateverXe 0.8.3` 唤醒恢复与 `SSDT-AIR14-GUAM`（Darwin 唤醒 `RPL1` 恢复），本机已加载 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`；整晚 S0ix / DarkWake 全场景仍在验证 |
+| 开合盖与睡眠唤醒 | 集成 `WhateverXe 0.8.3` 唤醒恢复、`SSDT-AIR14-GUAM`（唤醒 `RPL1` 恢复）与 `SSDT-AIR14-Q36`（消除 `SystemCMOS` `AE_NOT_EXIST`），本机已加载 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1` 并完成 9.87 小时整晚合盖唤醒（`1.185 s`）；S0ix 全场景仍在验证 |
 | 摄像头 | 原生 UVC 实际预览、应用访问和 90 秒持续采集已验证；IR 红外与通话长期压测待补 |
 | USB-C DP Alt Mode 视频输出 | 未解决；与普通 USB、Thunderbolt 分别验证 |
 | 麦克风 | 内置 Intel SST 数字麦克风与 3.5 mm 耳麦均已实测录音。[音频配置](docs/efi-release.md#启用麦克风) · [实机记录](docs/status-2026-11-27.md) |
@@ -58,7 +58,7 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 | Thunderbolt | 普通 USB 扩展坞设备可枚举；NHI、热插拔和雷电设备未验证 |
 | Apple 账户 | 系统设置登录与 iCloud 账户保存已验证；App Store 下载及 Siri 待验 |
 
-本轮触控板 GPIO 中断、无线升级、CPU 名称显示、GUAM 唤醒修复与静音快速启动记录，以及此前隔空投送、图形与外设进展。[2027-01-01 更新](docs/status-2027-01-01.md) · [2026-11-26 更新](docs/status-2026-11-26.md) · [2026-11-25 更新](docs/status-2026-11-25.md) · [已知问题](docs/known-issues.md)
+本轮 ACPI `_Q36` 修复、整晚睡眠/S0ix 与 `XeCompilerAdapter` `#406` 修补记录，以及此前触控板 GPIO 中断、无线升级、CPU 名称显示与图形进展。[2027-01-02 更新](docs/status-2027-01-02.md) · [2027-01-01 更新](docs/status-2027-01-01.md) · [2026-11-26 更新](docs/status-2026-11-26.md) · [2026-11-25 更新](docs/status-2026-11-25.md) · [已知问题](docs/known-issues.md)
 
 ## 仓库内容
 
@@ -66,9 +66,10 @@ Air14Power 0.2.2 仍为独立选装包。实机已验证标准、养护和快充
 - [sources/Air14Video](sources/Air14Video) 提供独立 AV1 硬解工具、Chromium 接入补丁以及 VP9 解码和低延迟 H.264 编码的实验源码。
 - [sources/SMCProcessor](sources/SMCProcessor)：保留 VirtualSMC 的 Raptor Lake-P 温度插件源码、构建方式和能力边界。
 - [sources/VoodooI2C-Air14](sources/VoodooI2C-Air14)：`SYNA2BA6` GPIO 中断模式所用的上游提交基线、`VoodooGPIOIntel::start()` 遗留中断清理补丁及 `I2C0` 匹配收窄说明。
-- [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板 GPIO 中断（`SSDT-AIR-I2C`）及 polling 回退（`SSDT-AIR-I2CP`）、唤醒 PL1 修复（`SSDT-AIR14-GUAM`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
+- [ACPI](ACPI)：背光（`SSDT-AIR-PNLF`）、触控板 GPIO 中断（`SSDT-AIR-I2C`）及 polling 回退（`SSDT-AIR-I2CP`）、唤醒 PL1 修复（`SSDT-AIR14-GUAM`）、`H_EC._Q36` `SystemCMOS` 修复（`SSDT-AIR14-Q36`）及原生亮度键（`SSDT-BKEY`）的自定义 SSDT 源码。
 - [config](config)：OpenCore 配置片段与 I2C 匹配注入器的 Info.plist。
 - [IntelSSTDMIC 适配](sources/IntelSSTDMIC) 提供内置数字麦克风修复补丁与构建说明。
+- [tools/patch_xe_compiler_adapter.py](tools/patch_xe_compiler_adapter.py)：针对 `WhateverXe-Graphics v0.4.6` 的 `XeCompilerAdapter` `adapter.dylib` 可复现修补脚本（`WhateverXe#406`），放行 `maxTotalThreadsPerThreadgroup <= 1024` 等计算管线状态，修复 `Spotlight` / `mediaanalysisd` 编译失败与图标白屏卡顿（需用户本地 `AMFIAnchor` 信任锚签名）。
 - [tools/patch_tgl_vadriver_h264.py](tools/patch_tgl_vadriver_h264.py)：针对 `WhateverXe-Graphics v0.4.4` 的 `AppleIntelTGLGraphicsVADriver.bundle` 修补脚本，支持保留低延迟 `0x400` 拦截的同时修复标准 H.264 硬件编码（`MEDIA_SURFACE_STATE.DW2`），或一键生成纯软件回退包。
 - [tools/verify_vt_h264.mm](tools/verify_vt_h264.mm) / [tools/run_verify_vt_h264.py](tools/run_verify_vt_h264.py)：无外部依赖的 VideoToolbox H.264 编码画质（Y/U/V PSNR）、码率、Slice QP 解析与防挂起自检工具。
 - [tools/patch_intelbtunified_ax211_fw.py](tools/patch_intelbtunified_ax211_fw.py)：将 `IntelBluetoothFirmware 2.5.3` 内较新的 `2026-01-28` / `2024-01-31` AX211 固件注入 `IntelBTUnified 1.0.1` 的可复现二进制修补脚本。

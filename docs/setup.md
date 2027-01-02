@@ -44,6 +44,20 @@ python3 tools/test.py --jobs 2 \
 
 [A14RQ01 预览版](efi-release.md#a14rq01)使用 `A14RQ01.kext`，稳定版使用 `A14VD.kext`。两者均使用 `WhateverXeGraphicsABI = 1`，实测配套为 WhateverXe Graphics v0.4.6（内置 `AppleIntelTGLCompat 0.8.1`）。构建产物为 `WhateverXe.kext`，使用预览版模板时将其目录名改为 `A14RQ01.kext`。在 OpenCore 中保留 Lilu 和 AMFIAnchor 的载入顺序，停用旧 WhateverXe 和 WhateverGreen。系统设置与 SIP 要求见上游安装说明。[Graphics v0.4.6](https://github.com/b00t0x/WhateverXe-Graphics/releases/tag/v0.4.6) · [上游安装说明](../sources/WhateverXe/README.md#installation)
 
+## `XeCompilerAdapter` 计算管线修补（`WhateverXe#406`）
+
+macOS Tahoe `25G332` 搭配 `WhateverXe-Graphics v0.4.6` 时，原版 `XeCompilerAdapter.bundle/Contents/MacOS/adapter.dylib` 会在 `_xe_serialized_state` 拒绝设置 `maxTotalThreadsPerThreadgroup` 的 compute pipeline，造成 `Spotlight` / `mediaanalysisd` 大量 `(Metal) Compiler failed to build request`、`renderbox precondition failure` 及图标白屏卡顿。可使用仓库脚本生成修补后的**未签名**副本：
+
+```sh
+python3 tools/patch_xe_compiler_adapter.py \
+  --src /path/to/stock-0.4.6/adapter.dylib \
+  --dst ./adapter.patched.dylib
+```
+
+- **签名要求**：在 macOS Library Validation 下，`MTLCompilerService` 会拒绝 `ad-hoc` 签名（`codesign -s -`）。请使用本地自建并经 `AMFIAnchor` 锚定的证书链对输出文件签名（公开仓库不含任何二进制、证书或私钥）。
+- **备份与缓存刷新**：替换 `/Library/GPUBundles/XeCompilerAdapter.bundle/Contents/MacOS/adapter.dylib` 前务必保留原版备份；安装后重启 `MTLCompilerService`、`Spotlight`、`iconservicesagent`、`mediaanalysisd`，必要时清理旧 `com.apple.Spotlight` Metal 缓存及 `/Library/Caches/com.apple.iconservices.store` 中换包前生成的占位缓存。
+- **风险提示（`WhateverXe#273`）**：上游曾报告在 Raptor Lake `8086:A7A0` 放行 `mediaanalysisd` compute pipeline 可能触发周期性 `hardwareErrorEvent` GPU 挂起，请持续观察 GPU 日志并随时准备回退原版。
+
 ## H.264 硬件编码修补与自检
 
 当前 EFI 搭配官方 Graphics `v0.4.6`，由 Air14 的 WhateverXe 提供原生低延迟 H.264 适配。以下 VADriver 修补命令适用于仍使用 Graphics `v0.4.4` 的旧 EFI。
@@ -99,14 +113,14 @@ python3 tools/patch_intelbtunified_ax211_fw.py \
 
 [`config/OpenCore-fragment.plist`](../config/OpenCore-fragment.plist) 不是完整可启动配置，只包含以下本机适配项：
 
-- `SSDT-AIR-PNLF.aml`、`SSDT-AIR-I2C.aml`（GPIO 中断模式）与 `SSDT-AIR14-GUAM.aml`（Darwin 唤醒 `RPL1` 恢复）三条 ACPI Add 记录。
-- 对本机 DSDT 中 `TPD0 _CRS` 与 `GUAM` 的精确单次重命名。限定 DSDT 长度、OEM Table ID、方法签名及一次匹配。
+- `SSDT-AIR-PNLF.aml`、`SSDT-AIR-I2C.aml`（GPIO 中断模式）、`SSDT-AIR14-GUAM.aml`（Darwin 唤醒 `RPL1` 恢复）与 `SSDT-AIR14-Q36.aml`（Darwin 跳过 `H_EC._Q36` `SystemCMOS` 读取）四条 ACPI Add 记录。
+- 对本机 DSDT 中 `TPD0 _CRS`、`GUAM` 与 `H_EC._Q36` 的精确单次重命名。限定 DSDT 长度、OEM Table ID、方法签名及一次匹配。
 - 本机固定 DVMT 设置对应的 framebuffer 属性（已移除旧 `force-polling` 属性）。
 - `PlatformInfo → Generic → ProcessorType = 3842` 与 `NVRAM` `4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102` 下的 `RestrictEvents` CPU 名称配置（`revpatch=cpuname,sbvmm`、`revcpu=1`、`revcpuname=Intel Core i5-1340P`）。
 - 本机使用的相关启动参数（默认不含实验性 `-wex-video-progressive-fix`）。
 - 当前显示恢复候选使用的 `UEFI → Output → ReconnectGraphicsOnConnect = true`。
 
-需逐项合并到已有 OpenCore 配置，保留其其他必要项。片段中的 `boot-args` 也需要合并，不能直接覆盖已有参数。对不同固件必须重新检查 ACPI 路径和匹配条件，不能把重命名改成全局 `_CRS` 或 `GUAM` 替换。公共模板 `config/Air14-IRP8-Tahoe-25G332.plist` 默认使用静音快速启动配置（`Timeout = 3`、`Target = 0`、`AppleDebug = False`、`DisplayLevel = 0`、`ApplePanic = True`）。
+需逐项合并到已有 OpenCore 配置，保留其其他必要项。片段中的 `boot-args` 也需要合并，不能直接覆盖已有参数。对不同固件必须重新检查 ACPI 路径和匹配条件，不能把重命名改成全局 `_CRS`、`GUAM` 或 `_Q36` 替换。公共模板 `config/Air14-IRP8-Tahoe-25G332.plist` 默认使用静音快速启动配置（`Timeout = 3`、`Target = 0`、`AppleDebug = False`、`DisplayLevel = 0`、`ApplePanic = True`）。
 
 当前 HDMI 路径使用 `-wex-edp-hdmi-only`，根据连接器和显示器能力协商 HDMI 2.0。使用这条路径时移除 `-wex-edp-panel-only`；后者保留为内屏恢复策略，会优先禁用外屏。`-igfxdvmt` 与片段里的 framebuffer 内存属性针对本机固定预分配情况，不是适用于所有机器的通用内存扩容设置。
 
@@ -152,6 +166,7 @@ mkdir -p build/acpi
 iasl -p build/acpi/SSDT-AIR-PNLF ACPI/SSDT-AIR-PNLF.dsl
 iasl -p build/acpi/SSDT-AIR-I2C ACPI/SSDT-AIR-I2C.dsl
 iasl -p build/acpi/SSDT-AIR14-GUAM ACPI/SSDT-AIR14-GUAM.dsl
+iasl -p build/acpi/SSDT-AIR14-Q36 ACPI/SSDT-AIR14-Q36.dsl
 # 如需 polling 回退：
 iasl -p build/acpi/SSDT-AIR-I2CP ACPI/SSDT-AIR-I2CP.dsl
 ```

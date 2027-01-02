@@ -7,12 +7,13 @@
 - **Metal 内存增长（已显著缓解）**：`WhateverXe-Graphics v0.4.4`（`#47` 修复）部署后，常规桌面下 `WindowServer` 内存占用已稳定在 ~`190 MB` 级，但长期高压测与更多应用组合仍需继续观测。
 - **渲染队列偶发挂起**。旧版出现过 GPU 复位返回后桌面持续卡顿。[A14RQ01 预览版](efi-release.md#a14rq01) 调整超时恢复、重放位置和引用计数。新版已通过离线回放和内屏启动短测，尚未在真机复现相同挂起并验证恢复。首次挂起的原因仍在排查，双屏热插拔及长时间稳定性待验证。
 - **AV1 与 VP9**。独立 AV1 工具已在本机完成 8-bit 与 4K 10-bit 硬解。Chrome 和 B 站完整接入待验证。VP9 Profile 0/2 在独立测试中已通过硬解，应用集成与 VP9 硬编码仍待完成。[视频源码与使用说明](../sources/Air14Video)
+- **`XeCompilerAdapter` 计算管线（`WhateverXe#406`，已提供修补脚本）**：`WhateverXe-Graphics v0.4.6` 原版 `adapter.dylib` 会拒绝带 `maxTotalThreadsPerThreadgroup` 的 compute pipeline，引发 `Spotlight`/`mediaanalysisd` 编译失败、`renderbox precondition failure` 及图标白屏卡顿。经 `tools/patch_xe_compiler_adapter.py` 修补并配合本地 `AMFIAnchor` 签名后，实测 `maxTotal=0/64/1024` 与 64/64 GPU dispatch 正常、换包后上述编译失败降为 `0`。**风险提示（`WhateverXe#273`）**：上游曾报告在 Raptor Lake `8086:A7A0` 放行 `mediaanalysisd` compute pipeline 可能诱发周期性 `hardwareErrorEvent` GPU 挂起，需保留原版备份并持续观测。此外，系统设置中的 3D 头像/拟我表情选择器（`AvatarPickerMemojiPicker`）使用 VFX Render Pipeline，仍会触发 `(Metal) Compiler failed to build request`，与 `#406` 属不同路径。[2027-01-02 更新](status-2027-01-02.md)
 
 ## 外接显示与睡眠
 
 - **机身 HDMI 输出与 HiDPI（日常已通，长期场景待续测）**：使用 `-wex-edp-hdmi-only` 结合显示模式精简（零碰撞 15 项 `scale-resolutions`）后，外屏 `3840×2160`（UI `1920×1080 HiDPI @ 144Hz`）与内屏 `2880×1800`（UI `1440×900 HiDPI @ 120Hz`）可同屏稳定使用，且系统设置“显示器”已秒开无卡死。
 - **HDMI 短时唤醒**。合并预览第 2 版加入 HDMI 唤醒修复。本机修复版使用 144 Hz HDMI 外屏和 120 Hz 内屏完成两次短时唤醒，双屏均恢复显示，桌面可操作。[合并预览第 2 版](https://github.com/Wtrwx/Lenovo-Air14-IRP8-Hackintosh/releases/tag/v2026.12.10-driver-preview.2)
-- **长睡眠与 S0ix（仍待分段验收）**：`WhateverXe 0.8.3-air14` 已集成 `restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT` 及本机退场/热插拔保护；`2027-01-01` 已补充 Darwin 专用 `SSDT-AIR14-GUAM`（跳过原厂 `AWAC` CMOS 读取以恢复 `\RPL1()`），并实机加载上游 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`。整晚合盖功耗（Deep Idle/S0ix）、DarkWake 及“仅内屏 / 接 HDMI × 锁屏 / 桌面 × AC / 电池”全矩阵仍需继续实机采集验收。[2027-01-01 更新](status-2027-01-01.md)
+- **长睡眠与 S0ix（仍待分段验收）**：`WhateverXe 0.8.3-air14` 已集成 `restoreAfterPowerLoss`、`deferRearm`、`finishDisplay13SystemWake`、`restoreGGTT` 及本机退场/热插拔保护；`2027-01-01` 已补充 Darwin 专用 `SSDT-AIR14-GUAM`，`2027-01-02` 已补充 `SSDT-AIR14-Q36`（消除 `H_EC._Q36` `SystemCMOS` `AE_NOT_EXIST`）。实机已完成 9.87 小时整晚合盖睡眠（`1.185 s` 唤醒、0 次 `Sleep Wake Failure`），前 3 次睡眠达 `PC10=99%` / `SLP_S0=99%`，第 4 次因 `ISH`/`CNVI` 未断电为 `PC10=0%`；现已在本机为 `S0ixStandby 0.13.1` 追加 `-s0ixishpm s0ixishdelay=240 -s0ixpmtdump`（`ISH 00:12.0` ready、`PMT 3 regions`），整晚 S0ix 占比与全场景矩阵继续验收。[2027-01-02 更新](status-2027-01-02.md) · [2027-01-01 更新](status-2027-01-01.md)
 - **USB-C DP Alt Mode / 雷电**：普通 USB 扩展坞设备可枚举，USB-C 视频输出与 Thunderbolt NHI 热插拔尚未解决。
 
 ## 外设与系统稳定性

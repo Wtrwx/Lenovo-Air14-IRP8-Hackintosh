@@ -55,6 +55,12 @@ GPU 预览第 3 版使用 BlueToolFixup 2.7.3 的 A2DP 分支和 `-btlfxa2dpchec
 - **无线与蓝牙**：当前模板采用 Tahoe 版 `ForbiddenItlwm 0.8.0-alpha.2` 与 `BTLEAdvFixup 0.9.15`（沿用 `IntelBluetoothFirmware 2.5.4` 与 `BlueToolFixup 2.7.3`）。[ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)
 - **唤醒与 S0ix**：实机配合上游 `S0ixStandby 0.13.1` 与 `DeepIdleInputWake 1.1.1`（公开仓库不提交其二进制），并新增针对 Air14 DSDT 的 Darwin 专用 `SSDT-AIR14-GUAM.dsl` 与 `SSDT-AIR-I2C.dsl`。[实机记录](status-2027-01-01.md)
 
-ACPI 中的 PNLF、GPIO/polling 触控板、GUAM 唤醒和亮度热键 SSDT、I2C 匹配注入器及文档同样按仓库 BSD-3-Clause 许可提供，不包含整机固件表、SMBIOS 身份或面板原始转储。
+ACPI 中的 PNLF、GPIO/polling 触控板、GUAM 唤醒、`_Q36` `SystemCMOS` 修复和亮度热键 SSDT、I2C 匹配注入器及文档同样按仓库 BSD-3-Clause 许可提供，不包含整机固件表、SMBIOS 身份或面板原始转储。
+
+## 2027-01-02 更新（ACPI `_Q36`、S0ix 与 `XeCompilerAdapter` `#406`）
+
+- **`ACPI/SSDT-AIR14-Q36.dsl`**：针对 Lenovo Air14 IRP8 DSDT 的 Darwin 专用方法覆盖，与严格限定的单次 `_Q36 → XQ36` 重命名配合消除 `SystemCMOS` `AE_NOT_EXIST`。[实机记录](status-2027-01-02.md)
+- **`tools/patch_xe_compiler_adapter.py`**：参考上游 `WhateverXe#406` 与 `AbyanDimas/HPCamFix` 的 68 字节 `_xe_serialized_state` 校验补丁思路，按本仓库 BSD-3-Clause 许可仅以 Python 脚本形式提供。公开仓库不包含 `WhateverXe-Graphics` / Apple 二进制载荷、本地 `AMFIAnchor` 信任锚 kext、签名证书或任何私钥。
+- **S0ix 遥测参数**：本机在上游 `S0ixStandby 0.13.1` 下实测附加 `-s0ixishpm s0ixishdelay=240 -s0ixpmtdump`，公开配置模板不默认附加实验性 `-s0ix*` 启动参数。
 
 `sources/SMCProcessor` 基于 Acidanthera VirtualSMC 1.3.8 的 SMCProcessor 和公开 SDK，保留原许可、版权及上游文件校验值，仅启用 Intel family 6 model BA 的 DTS 温度路径。
